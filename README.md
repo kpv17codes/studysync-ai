@@ -1,4 +1,3 @@
-
 # StudySync AI
 
 ## Overview
@@ -20,7 +19,9 @@ The application uses a student's academic tasks, deadlines, and available study 
 - Task priority levels (Low, Medium, High)
 - Task difficulty levels (Easy, Medium, Hard)
 - Estimated study hours
-- Study-time availability
+- Multiple dated study availability periods with start and end times
+- Availability validation and overlap prevention
+- Automatic study plan storage and account-specific plan history
 - AI-assisted task prioritization
 - Automatic study schedule generation
 - Deadline-based fallback scheduling
@@ -32,8 +33,6 @@ The application uses a student's academic tasks, deadlines, and available study 
 - Course management
 - Academic calendar
 - Study progress tracking
-- Saved study plans
-- Integration of priority, difficulty, and estimated study hours into AI scheduling
 
 ## Technology Stack
 
@@ -105,7 +104,7 @@ Students can assign priority levels, difficulty levels, and estimated study hour
 
 Authentication uses JWT tokens and secure password hashing. Each user can only access, modify, and delete their own academic tasks.
 
-Tasks and user accounts are stored in PostgreSQL through a FastAPI backend and displayed in the React frontend.
+Tasks, user accounts, and generated study plans are stored in PostgreSQL through a FastAPI backend and displayed in the React frontend.
 
 The AI study planner uses Ollama to prioritize academic tasks. The backend validates the AI response and calculates study sessions based on the student's available time.
 
@@ -145,17 +144,24 @@ The Llama 3.2 1B model was selected after testing the performance of larger mode
 ### Planning Process
 
 1. Retrieve the authenticated user's academic tasks.
-2. Send task titles and deadlines to the local AI model.
+2. Send task titles, courses, deadlines, priorities, difficulty levels, estimated study hours, and availability to the local AI model.
 3. Request task priorities using a structured JSON response.
 4. Validate that each task appears exactly once.
 5. Generate study sessions based on the available time.
-6. Display the completed schedule on the dashboard.
+6. Save the generated schedule and its metadata in PostgreSQL.
+7. Display the completed schedule on the dashboard.
 
-Study sessions are generated in blocks of up to 30 minutes. The total scheduled time matches the student's requested availability.
+Study sessions are generated in blocks of up to 30 minutes. The total scheduled time does not exceed the student's requested availability or estimated task workloads (rounded up to whole minutes). Unused time is reported when all estimated workloads are allocated.
+
+### Availability and Saved Plans
+
+Students can enter multiple dates and local start and end times. Periods must not overlap, must end after they start, and must total between 15 and 720 minutes. Sessions stay within the supplied periods. The API also supports the original minutes-only request.
+
+Each generated plan is saved with its owner, scheduling source, available minutes, availability periods, and creation timestamp. Students can retrieve their own saved plans, newest first, after logging in again. Historical plans are snapshots and are not automatically updated when tasks change.
 
 ### Fallback Mechanism
 
-If Ollama is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule based on task deadlines.
+If Ollama is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule using deadline order, with priority, difficulty, and estimated study hours as tie-breakers. Both AI-assisted and fallback schedules use the same workload-limited session generator.
 
 The frontend identifies whether the schedule uses AI-generated priorities or fallback scheduling.
 
@@ -261,6 +267,8 @@ Rebuild and start the application:
 docker compose up --build -d
 ```
 
+The backend creates the new `study_plans` table at startup if it does not exist. Existing tables are not automatically migrated by SQLAlchemy.
+
 Existing tasks are preserved but are not automatically assigned to newly registered accounts.
 
 Fresh installations do not require this manual database update.
@@ -287,10 +295,11 @@ This reduces unnecessary file transfers during Docker builds and prevents local 
 6. Enter the estimated study hours.
 7. Select Add Task.
 8. View, edit, or delete existing tasks from the dashboard.
-9. Enter available study time in minutes.
+9. Add one or more availability periods with a date, start time, and end time.
 10. Select Generate Study Plan.
-11. Review the generated study schedule.
-12. Log out when finished.
+11. Review the generated study schedule and its scheduling source.
+12. Open Saved Study Plans and select View plan to review an earlier schedule.
+13. Log out when finished.
 
 ### API Endpoints
 
@@ -302,7 +311,9 @@ This reduces unnecessary file transfers during Docker builds and prevents local 
 | POST | /tasks/ | Create a task |
 | PUT | /tasks/{task_id} | Update an existing task |
 | DELETE | /tasks/{task_id} | Delete an existing task |
-| POST | /study-plans/generate | Generate a personalized study schedule |
+| POST | /study-plans/generate | Generate and save a personalized study schedule |
+| GET | /study-plans/ | Retrieve the authenticated user's saved plans |
+| GET | /study-plans/{plan_id} | Retrieve an individual saved plan owned by the user |
 | GET | /health | Check backend availability |
 
 Task and study plan endpoints require a valid Bearer token.
@@ -349,20 +360,32 @@ Task and study plan endpoints require a valid Bearer token.
 
 ```json
 {
-  "available_minutes": 90
+  "availability_periods": [
+    {"date": "2026-12-02", "start_time": "09:00", "end_time": "10:00"}
+  ]
 }
 ```
+
+The legacy request `{"available_minutes": 90}` is also supported. Do not supply both formats in the same request.
 
 ### Study Plan Response Example
 
+Illustrative response:
+
 ```json
 {
-  "plan": "- 30 minutes: Complete capstone presentation (COMP 492)\n- 30 minutes: Study for final exam (Software Engineering)\n- 30 minutes: Complete capstone presentation (COMP 492)",
-  "source": "ai"
+  "id": 1,
+  "plan": "2026-12-02 | 09:00 - 10:00\n- 09:00 - 09:30: Final project (COMP 425) [30 minutes]\n- 09:30 - 10:00: Final project (COMP 425) [30 minutes]",
+  "source": "ai",
+  "available_minutes": 60,
+  "availability_periods": [
+    {"date": "2026-12-02", "start_time": "09:00:00", "end_time": "10:00:00"}
+  ],
+  "created_at": "2026-12-01T23:08:07Z"
 }
 ```
 
-The source field identifies whether AI-assisted or fallback scheduling was used.
+The source field identifies whether AI-assisted (`ai`) or fallback (`fallback`) scheduling was used. Saved plan retrieval requires authentication and ownership; a plan belonging to another account is not returned.
 
 ### Stop the Application
 
@@ -380,7 +403,7 @@ From the `backend` directory, run:
 python -m pip install -r requirements.txt
 ```
 
-The backend currently has 53 automated tests covering:
+The backend currently has 85 automated tests covering:
 
 - API health checks
 - Input validation
@@ -404,6 +427,11 @@ The backend currently has 53 automated tests covering:
 - Invalid study-time availability
 - Study plan generation without tasks
 - Study plan account isolation
+- Availability period validation, chronological ordering, and overlap prevention
+- Scheduling within dated time windows and estimated workloads
+- Task attribute use in scheduling
+- Automatic plan storage, retrieval, history ordering, and access control
+- Preservation of availability and generation metadata
 
 The study planner endpoint tests use simulated AI responses so they can run locally and through GitHub Actions without requiring Ollama.
 
@@ -419,7 +447,7 @@ From the project root, run this command in PowerShell:
 
 This runs:
 
-- 53 automated tests using Pytest
+- 85 automated tests using Pytest
 - Code quality checks using Ruff
 - Type checking using Mypy
 
@@ -429,12 +457,12 @@ December 1, 2026
 
 | Check | Result |
 |-------|--------|
-| Pytest | 53 passed |
+| Pytest | 85 passed |
 | Ruff | All checks passed |
-| Mypy | No issues found in 8 source files |
-| Test execution time | 18.17 seconds |
+| Mypy | No issues found in 9 source files |
+| Test execution time | 10.83 seconds |
 
-One nonblocking warning was reported.
+One nonblocking Starlette TestClient/httpx deprecation warning was reported.
 
 All checks must pass before merging changes.
 
@@ -458,7 +486,7 @@ December 1, 2026
 |-------|--------|
 | TypeScript compilation | Passed |
 | Vite production build | Passed |
-| npm security audit | 0 reported vulnerabilities |
+| npm security audit (earlier December 1 task-management build) | 0 reported vulnerabilities |
 | Task form styling | Verified |
 | Docker application startup | Passed |
 
@@ -497,6 +525,10 @@ A direct structured-output test using two tasks completed in approximately 1.5 s
 
 Performance may vary depending on hardware, model loading time, and the number of academic tasks.
 
+### Manual Availability and Persistence Testing
+
+On December 1, 2026, the React dashboard generated a 150-minute schedule for three academic tasks across two dated availability periods. Both AI-assisted and fallback plans were generated and appeared in saved plan history. The tasks and saved plans remained available after restarting the Docker services and logging in again. The frontend production build passed, and all three Docker services started successfully.
+
 ## Project Structure
 
 - `frontend/` - React and TypeScript application
@@ -509,7 +541,8 @@ Performance may vary depending on hardware, model loading time, and the number o
 - `backend/app/auth.py` - Authentication endpoints
 - `backend/app/security.py` - Password hashing and JWT handling
 - `backend/app/study_planner.py` - Ollama integration and AI response validation
-- `backend/app/study_plans.py` - Study schedule generation endpoint
+- `backend/app/study_plans.py` - Study schedule generation and saved plan endpoints
+- `backend/app/availability.py` - Availability period validation
 - `backend/tests/` - Automated backend tests
 - `docs/` - Requirements, architecture, and milestone documentation
 - `compose.yaml` - Docker Compose configuration
@@ -518,11 +551,11 @@ Performance may vary depending on hardware, model loading time, and the number o
 
 ## Current Limitations
 
-- Generated study plans are not yet stored permanently.
-- Task priority, difficulty, and estimated study hours are stored but are not yet incorporated into AI scheduling.
 - The academic calendar is still under development.
-- Study availability is currently entered as a total number of minutes rather than specific availability periods.
 - Study sessions use a maximum duration of 30 minutes.
+- Dated study sessions are not yet strictly restricted to dates on or before task deadlines.
+- Availability periods cannot span midnight; separate periods are required.
+- Historical plans are not automatically updated when tasks change.
 - AI performance depends on local hardware and model availability.
 - Larger task lists require additional AI performance testing.
 - The AI response parser requires additional dedicated automated tests.

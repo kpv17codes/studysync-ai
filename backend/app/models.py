@@ -1,4 +1,15 @@
-from sqlalchemy import Float, ForeignKey, Integer, String
+
+from datetime import datetime
+
+from sqlalchemy import (
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -45,4 +56,31 @@ class TaskDB(Base):
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), nullable=True, index=True
     )
-    
+
+
+class StudyPlanDB(Base):
+    __tablename__ = "study_plans"
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"), nullable=False, index=True
+    )
+    plan: Mapped[str] = mapped_column(
+        Text, nullable=False
+    )
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False
+    )
+    available_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False
+    )
+    availability_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
