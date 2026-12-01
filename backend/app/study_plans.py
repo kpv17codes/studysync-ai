@@ -1,3 +1,5 @@
+
+import math
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,6 +16,9 @@ router = APIRouter(prefix="/study-plans", tags=["Study Plans"])
 
 DbSession = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[UserDB, Depends(get_current_user)]
+
+PRIORITY_WEIGHT = {"High": 3, "Medium": 2, "Low": 1}
+DIFFICULTY_WEIGHT = {"Hard": 3, "Medium": 2, "Easy": 1}
 
 
 class StudyPlanRequest(BaseModel):
@@ -34,7 +39,7 @@ def create_study_plan(
     tasks = db.scalars(
         select(TaskDB)
         .where(TaskDB.user_id == user.id)
-        .order_by(TaskDB.due_date)
+        .order_by(TaskDB.due_date, TaskDB.id)
     ).all()
 
     if not tasks:
@@ -44,18 +49,38 @@ def create_study_plan(
         )
 
     task_details = "\n".join(
-        f"Task {i}: {task.title}, due {task.due_date}."
+        f"Task {i}: {task.title}, "
+        f"course {task.course}, "
+        f"due {task.due_date}, "
+        f"priority {task.priority}, "
+        f"difficulty {task.difficulty}, "
+        f"estimated hours {task.estimated_hours}."
         for i, task in enumerate(tasks, start=1)
     )
 
     prompt = (
         f"{task_details}\n"
-        "Rank all tasks by urgency."
+        f"Available study time: {request.available_minutes} minutes.\n"
+        "Rank all tasks by urgency, considering deadlines, "
+        "priority, difficulty, and estimated study hours. "
+        "Prefer earlier deadlines and high-priority tasks. "
+        "Return only an array of task numbers, "
+        "including every task exactly once."
     )
 
     order = generate_study_plan(prompt, len(tasks))
 
-    ordered_tasks = list(tasks)
+    ordered_tasks = sorted(
+        tasks,
+        key=lambda task: (
+            task.due_date,
+            -PRIORITY_WEIGHT.get(task.priority, 2),
+            -DIFFICULTY_WEIGHT.get(task.difficulty, 2),
+            -task.estimated_hours,
+            task.id,
+        ),
+    )
+
     source = "fallback"
 
     if order is not None:
@@ -66,18 +91,48 @@ def create_study_plan(
 
     remaining = request.available_minutes
     sessions = []
-    index = 0
+
+    workload = {
+        task.id: (
+            max(1, math.ceil(task.estimated_hours * 60))
+            if math.isfinite(task.estimated_hours)
+            else remaining
+        )
+        for task in ordered_tasks
+    }
 
     while remaining > 0:
-        task = ordered_tasks[index % len(ordered_tasks)]
-        minutes = min(30, remaining)
+        scheduled = False
 
+        for task in ordered_tasks:
+            if remaining <= 0:
+                break
+
+            if workload[task.id] <= 0:
+                continue
+
+            minutes = min(
+                30,
+                remaining,
+                workload[task.id],
+            )
+
+            sessions.append(
+                f"- {minutes} minutes: "
+                f"{task.title} ({task.course})"
+            )
+
+            workload[task.id] -= minutes
+            remaining -= minutes
+            scheduled = True
+
+        if not scheduled:
+            break
+
+    if remaining > 0:
         sessions.append(
-            f"- {minutes} minutes: {task.title} ({task.course})"
+            f"\nUnused study time: {remaining} minutes."
         )
-
-        remaining -= minutes
-        index += 1
 
     return StudyPlanResponse(
         plan="\n".join(sessions),

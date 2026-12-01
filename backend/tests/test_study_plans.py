@@ -60,13 +60,24 @@ def auth_headers(client):
     return create_account(client, "planner@example.com")
 
 
-def add_task(client, headers, title, due_date):
+def add_task(
+    client,
+    headers,
+    title,
+    due_date,
+    priority="Medium",
+    difficulty="Medium",
+    estimated_hours=1.0,
+):
     response = client.post(
         "/tasks/",
         json={
             "title": title,
             "course": "COMP 425",
             "due_date": due_date,
+            "priority": priority,
+            "difficulty": difficulty,
+            "estimated_hours": estimated_hours,
         },
         headers=headers,
     )
@@ -184,3 +195,210 @@ def test_plan_account_isolation(
     assert response.status_code == 200
     assert "Second exam" in response.json()["plan"]
     assert "Private homework" not in response.json()["plan"]
+
+
+def test_fallback_respects_priority(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Low priority task",
+        "2026-12-06", priority="Low",
+    )
+    add_task(
+        client, auth_headers, "High priority task",
+        "2026-12-06", priority="High",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["plan"] == (
+        "- 30 minutes: High priority task (COMP 425)"
+    )
+
+
+def test_fallback_respects_difficulty(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Easy assignment",
+        "2026-12-06", difficulty="Easy",
+    )
+    add_task(
+        client, auth_headers, "Hard assignment",
+        "2026-12-06", difficulty="Hard",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["plan"] == (
+        "- 30 minutes: Hard assignment (COMP 425)"
+    )
+
+
+def test_fallback_respects_estimated_hours(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Short assignment",
+        "2026-12-06", estimated_hours=0.5,
+    )
+    add_task(
+        client, auth_headers, "Long assignment",
+        "2026-12-06", estimated_hours=3.0,
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["plan"] == (
+        "- 30 minutes: Long assignment (COMP 425)"
+    )
+
+
+def test_plan_does_not_exceed_task_workload(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Short homework",
+        "2026-12-06", estimated_hours=0.25,
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 60},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()["plan"]
+
+    assert "- 15 minutes: Short homework" in plan
+    assert "Unused study time: 45 minutes." in plan
+    assert plan.count("Short homework") == 1
+
+
+def test_plan_respects_available_time(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Large project",
+        "2026-12-06", estimated_hours=5.0,
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 75},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()["plan"]
+
+    assert plan.count("30 minutes") == 2
+    assert plan.count("15 minutes") == 1
+    assert "Unused study time" not in plan
+
+
+def test_fallback_prioritizes_earlier_deadline(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Later project",
+        "2026-12-08", priority="High",
+    )
+    add_task(
+        client, auth_headers, "Earlier homework",
+        "2026-12-02", priority="Low",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["plan"] == (
+        "- 30 minutes: Earlier homework (COMP 425)"
+    )
+
+
+def test_ai_receives_task_attributes(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Final project",
+        "2026-12-06",
+        priority="High",
+        difficulty="Hard",
+        estimated_hours=3.5,
+    )
+
+    def mock_generate(prompt, task_count):
+        assert "priority High" in prompt
+        assert "difficulty Hard" in prompt
+        assert "estimated hours 3.5" in prompt
+        assert "2026-12-06" in prompt
+        assert "60 minutes" in prompt
+        assert task_count == 1
+        return [1]
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        mock_generate,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 60},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "ai"
