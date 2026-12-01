@@ -402,3 +402,142 @@ def test_ai_receives_task_attributes(
 
     assert response.status_code == 200
     assert response.json()["source"] == "ai"
+
+
+def test_schedule_with_availability_periods(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Final project",
+        "2026-12-06", estimated_hours=3.0,
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={
+            "availability_periods": [
+                {
+                    "date": "2026-12-02",
+                    "start_time": "09:00",
+                    "end_time": "10:00",
+                },
+                {
+                    "date": "2026-12-03",
+                    "start_time": "14:00",
+                    "end_time": "14:45",
+                },
+            ]
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()["plan"]
+
+    assert "2026-12-02 | 09:00 - 10:00" in plan
+    assert "2026-12-03 | 14:00 - 14:45" in plan
+    assert "09:00 - 09:30" in plan
+    assert "09:30 - 10:00" in plan
+    assert "14:00 - 14:30" in plan
+    assert "14:30 - 14:45" in plan
+    assert "Unused study time" not in plan
+
+
+def test_schedule_rejects_overlapping_periods(
+    client, auth_headers
+):
+    response = client.post(
+        "/study-plans/generate",
+        json={
+            "availability_periods": [
+                {
+                    "date": "2026-12-02",
+                    "start_time": "09:00",
+                    "end_time": "11:00",
+                },
+                {
+                    "date": "2026-12-02",
+                    "start_time": "10:00",
+                    "end_time": "12:00",
+                },
+            ]
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_schedule_respects_short_time_window(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Homework",
+        "2026-12-06", estimated_hours=2.0,
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={
+            "availability_periods": [
+                {
+                    "date": "2026-12-02",
+                    "start_time": "09:00",
+                    "end_time": "09:20",
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert "09:00 - 09:20" in response.json()["plan"]
+    assert "[20 minutes]" in response.json()["plan"]
+    assert "[30 minutes]" not in response.json()["plan"]
+
+
+def test_schedule_respects_workload_with_periods(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Short assignment",
+        "2026-12-06", estimated_hours=0.25,
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    response = client.post(
+        "/study-plans/generate",
+        json={
+            "availability_periods": [
+                {
+                    "date": "2026-12-02",
+                    "start_time": "09:00",
+                    "end_time": "10:00",
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()["plan"]
+
+    assert "09:00 - 09:15" in plan
+    assert "Unused study time: 45 minutes." in plan
+    assert plan.count("Short assignment") == 1
