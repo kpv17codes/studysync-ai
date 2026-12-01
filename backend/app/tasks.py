@@ -1,6 +1,6 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,9 +13,12 @@ router = APIRouter(prefix="/tasks", tags=["Tasks"])
 
 
 class TaskCreate(BaseModel):
-    title: str = Field(min_length=1)
-    course: str = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=255)
+    course: str = Field(min_length=1, max_length=255)
     due_date: str
+    priority: Literal["Low", "Medium", "High"] = "Medium"
+    difficulty: Literal["Easy", "Medium", "Hard"] = "Medium"
+    estimated_hours: float = Field(default=1.0, gt=0)
 
 
 class Task(TaskCreate):
@@ -49,3 +52,56 @@ def get_tasks(db: DbSession, user: CurrentUser):
         .where(TaskDB.user_id == user.id)
         .order_by(TaskDB.id)
     ).all()
+
+
+@router.put("/{task_id}", response_model=Task)
+def update_task(
+    task_id: int,
+    task: TaskCreate,
+    db: DbSession,
+    user: CurrentUser,
+):
+    existing_task = db.scalar(
+        select(TaskDB).where(
+            TaskDB.id == task_id,
+            TaskDB.user_id == user.id,
+        )
+    )
+
+    if existing_task is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Task not found",
+        )
+
+    for field, value in task.model_dump().items():
+        setattr(existing_task, field, value)
+
+    db.commit()
+    db.refresh(existing_task)
+    return existing_task
+
+
+@router.delete("/{task_id}", status_code=204)
+def delete_task(
+    task_id: int,
+    db: DbSession,
+    user: CurrentUser,
+):
+    existing_task = db.scalar(
+        select(TaskDB).where(
+            TaskDB.id == task_id,
+            TaskDB.user_id == user.id,
+        )
+    )
+
+    if existing_task is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Task not found",
+        )
+
+    db.delete(existing_task)
+    db.commit()
+
+    return Response(status_code=204)

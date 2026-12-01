@@ -1,6 +1,6 @@
-
 .dashboard {
   width: min(100%, 900px);
+  box-sizing: border-box;
   margin: 0 auto;
   padding: 48px 24px;
 }
@@ -44,7 +44,10 @@
   margin-top: 8px;
 }
 
-.dashboard input {
+.dashboard input,
+.dashboard select {
+  width: 100%;
+  box-sizing: border-box;
   padding: 12px;
   border: 1px solid #52525b;
   border-radius: 8px;
@@ -53,8 +56,13 @@
   font: inherit;
 }
 
-.dashboard input:focus {
+.dashboard input:focus,
+.dashboard select:focus {
   outline: 2px solid #a78bfa;
+}
+
+.dashboard select {
+  cursor: pointer;
 }
 
 .dashboard button {
@@ -68,8 +76,13 @@
   margin-top: 12px;
 }
 
-.dashboard button:hover {
+.dashboard button:hover:not(:disabled) {
   background: #7c3aed;
+}
+
+.dashboard button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .dashboard ul {
@@ -82,9 +95,45 @@
   padding: 16px;
   margin-bottom: 12px;
   border-radius: 8px;
+  overflow-wrap: anywhere;
 }
 
 .dashboard li p {
   margin-bottom: 0;
   color: #a1a1aa;
+}
+
+.dashboard li button {
+  margin-right: 10px;
+  padding: 10px 20px;
+}
+
+.dashboard li button:last-of-type {
+  background: #b91c1c;
+}
+
+.dashboard li button:last-of-type:hover:not(:disabled) {
+  background: #991b1b;
+}
+
+.dashboard p[role="alert"] {
+  color: #fca5a5;
+}
+
+.dashboard p[role="status"] {
+  color: #86efac;
+}
+
+@media (max-width: 600px) {
+  .dashboard {
+    padding: 24px 12px;
+  }
+
+  .dashboard section {
+    padding: 18px;
+  }
+
+  .dashboard h1 {
+    font-size: 2rem;
+  }
 }

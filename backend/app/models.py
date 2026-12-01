@@ -1,4 +1,4 @@
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -24,9 +24,25 @@ class TaskDB(Base):
     id: Mapped[int] = mapped_column(
         Integer, primary_key=True, autoincrement=True
     )
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
-    course: Mapped[str] = mapped_column(String(255), nullable=False)
-    due_date: Mapped[str] = mapped_column(String(50), nullable=False)
+    title: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )
+    course: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )
+    due_date: Mapped[str] = mapped_column(
+        String(50), nullable=False
+    )
+    priority: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="Medium"
+    )
+    difficulty: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="Medium"
+    )
+    estimated_hours: Mapped[float] = mapped_column(
+        Float, nullable=False, default=1.0
+    )
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), nullable=True, index=True
     )
+    
