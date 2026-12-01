@@ -36,11 +36,10 @@ def client(monkeypatch):
         Base.metadata.drop_all(bind=engine)
 
 
-@pytest.fixture
-def auth_headers(client):
+def register_and_login(client, email, password):
     credentials = {
-        "email": "test@example.com",
-        "password": "TestPassword123!",
+        "email": email,
+        "password": password,
     }
 
     registration = client.post("/auth/register", json=credentials)
@@ -52,6 +51,24 @@ def auth_headers(client):
     token = response.json()["access_token"]
 
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def auth_headers(client):
+    return register_and_login(
+        client,
+        "test@example.com",
+        "TestPassword123!",
+    )
+
+
+@pytest.fixture
+def second_user_headers(client):
+    return register_and_login(
+        client,
+        "second@example.com",
+        "TestPassword456!",
+    )
 
 
 def sample_task():
@@ -170,29 +187,209 @@ def test_invalid_token(client):
     assert response.status_code == 401
 
 
-def test_account_isolation(client, auth_headers):
+def test_account_isolation(
+    client, auth_headers, second_user_headers
+):
     created = client.post(
         "/tasks/", json=sample_task(), headers=auth_headers
     )
     assert created.status_code == 201
 
-    credentials = {
-        "email": "second@example.com",
-        "password": "TestPassword456!",
-    }
-
-    registration = client.post("/auth/register", json=credentials)
-    assert registration.status_code == 201
-
-    login = client.post("/auth/login", json=credentials)
-    assert login.status_code == 200
-
-    token = login.json()["access_token"]
-
     response = client.get(
-        "/tasks/",
-        headers={"Authorization": f"Bearer {token}"},
+        "/tasks/", headers=second_user_headers
     )
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_default_task_attributes(client, auth_headers):
+    response = client.post(
+        "/tasks/", json=sample_task(), headers=auth_headers
+    )
+
+    assert response.status_code == 201
+    assert response.json()["priority"] == "Medium"
+    assert response.json()["difficulty"] == "Medium"
+    assert response.json()["estimated_hours"] == 1.0
+
+
+def test_create_task_with_attributes(client, auth_headers):
+    task = {
+        **sample_task(),
+        "priority": "High",
+        "difficulty": "Hard",
+        "estimated_hours": 4.5,
+    }
+
+    response = client.post(
+        "/tasks/", json=task, headers=auth_headers
+    )
+
+    assert response.status_code == 201
+    assert response.json()["priority"] == "High"
+    assert response.json()["difficulty"] == "Hard"
+    assert response.json()["estimated_hours"] == 4.5
+
+
+def test_update_task(client, auth_headers):
+    created = client.post(
+        "/tasks/", json=sample_task(), headers=auth_headers
+    )
+    assert created.status_code == 201
+
+    task_id = created.json()["id"]
+
+    updated_task = {
+        "title": "Study for final exam",
+        "course": "COMP 425",
+        "due_date": "2026-12-06",
+        "priority": "High",
+        "difficulty": "Hard",
+        "estimated_hours": 5.0,
+    }
+
+    response = client.put(
+        f"/tasks/{task_id}",
+        json=updated_task,
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": task_id,
+        **updated_task,
+    }
+
+    tasks = client.get("/tasks/", headers=auth_headers)
+
+    assert tasks.status_code == 200
+    assert tasks.json() == [response.json()]
+
+
+def test_delete_task(client, auth_headers):
+    created = client.post(
+        "/tasks/", json=sample_task(), headers=auth_headers
+    )
+    assert created.status_code == 201
+
+    task_id = created.json()["id"]
+
+    response = client.delete(
+        f"/tasks/{task_id}", headers=auth_headers
+    )
+
+    assert response.status_code == 204
+    assert response.content == b""
+
+    tasks = client.get("/tasks/", headers=auth_headers)
+
+    assert tasks.status_code == 200
+    assert tasks.json() == []
+
+
+def test_update_nonexistent_task(client, auth_headers):
+    response = client.put(
+        "/tasks/999",
+        json=sample_task(),
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_delete_nonexistent_task(client, auth_headers):
+    response = client.delete(
+        "/tasks/999", headers=auth_headers
+    )
+
+    assert response.status_code == 404
+
+
+def test_update_without_authentication(client):
+    response = client.put(
+        "/tasks/1", json=sample_task()
+    )
+
+    assert response.status_code == 401
+
+
+def test_delete_without_authentication(client):
+    response = client.delete("/tasks/1")
+
+    assert response.status_code == 401
+
+
+def test_cannot_update_another_users_task(
+    client, auth_headers, second_user_headers
+):
+    created = client.post(
+        "/tasks/", json=sample_task(), headers=auth_headers
+    )
+    assert created.status_code == 201
+
+    task_id = created.json()["id"]
+
+    response = client.put(
+        f"/tasks/{task_id}",
+        json={
+            **sample_task(),
+            "title": "Unauthorized change",
+        },
+        headers=second_user_headers,
+    )
+
+    assert response.status_code == 404
+
+    tasks = client.get("/tasks/", headers=auth_headers)
+
+    assert tasks.status_code == 200
+    assert tasks.json() == [created.json()]
+
+
+def test_cannot_delete_another_users_task(
+    client, auth_headers, second_user_headers
+):
+    created = client.post(
+        "/tasks/", json=sample_task(), headers=auth_headers
+    )
+    assert created.status_code == 201
+
+    task_id = created.json()["id"]
+
+    response = client.delete(
+        f"/tasks/{task_id}",
+        headers=second_user_headers,
+    )
+
+    assert response.status_code == 404
+
+    tasks = client.get("/tasks/", headers=auth_headers)
+
+    assert tasks.status_code == 200
+    assert tasks.json() == [created.json()]
+
+
+def test_update_with_invalid_hours(client, auth_headers):
+    created = client.post(
+        "/tasks/", json=sample_task(), headers=auth_headers
+    )
+    assert created.status_code == 201
+
+    task_id = created.json()["id"]
+
+    response = client.put(
+        f"/tasks/{task_id}",
+        json={
+            **sample_task(),
+            "estimated_hours": -2,
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+    tasks = client.get("/tasks/", headers=auth_headers)
+
+    assert tasks.status_code == 200
+    assert tasks.json() == [created.json()]

@@ -7,6 +7,9 @@ type Task = {
   title: string
   course: string
   due_date: string
+  priority: string
+  difficulty: string
+  estimated_hours: number
 }
 
 type StudyPlan = {
@@ -26,6 +29,11 @@ function App() {
   const [title, setTitle] = useState('')
   const [course, setCourse] = useState('')
   const [dueDate, setDueDate] = useState('')
+  const [priority, setPriority] = useState('Medium')
+  const [difficulty, setDifficulty] = useState('Medium')
+  const [estimatedHours, setEstimatedHours] = useState('1')
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
   const [availableMinutes, setAvailableMinutes] = useState('90')
@@ -33,6 +41,7 @@ function App() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [planError, setPlanError] = useState('')
   const planRequest = useRef<AbortController | null>(null)
+  const taskRequest = useRef<AbortController | null>(null)
 
   useEffect(() => {
     if (!token) return
@@ -52,11 +61,20 @@ function App() {
 
         if (response.status === 401) {
           planRequest.current?.abort()
+          taskRequest.current?.abort()
           setToken('')
           setTasks([])
           setStudyPlan(null)
           setIsGenerating(false)
+          setIsSaving(false)
           setPlanError('')
+          setEditingId(null)
+          setTitle('')
+          setCourse('')
+          setDueDate('')
+          setPriority('Medium')
+          setDifficulty('Medium')
+          setEstimatedHours('1')
           setError('Session expired. Please log in again.')
           return
         }
@@ -117,36 +135,84 @@ function App() {
     }
   }
 
-  function logout() {
+  function resetTaskForm() {
+    setTitle('')
+    setCourse('')
+    setDueDate('')
+    setPriority('Medium')
+    setDifficulty('Medium')
+    setEstimatedHours('1')
+    setEditingId(null)
+  }
+
+  function clearStudyPlan() {
     planRequest.current?.abort()
     planRequest.current = null
+    setStudyPlan(null)
+    setPlanError('')
+    setIsGenerating(false)
+  }
+
+  function logout() {
+    taskRequest.current?.abort()
+    taskRequest.current = null
+    clearStudyPlan()
     setToken('')
     setTasks([])
     setEmail('')
     setPassword('')
-    setTitle('')
-    setCourse('')
-    setDueDate('')
+    resetTaskForm()
     setError('')
     setMessage('')
-    setStudyPlan(null)
-    setPlanError('')
-    setIsGenerating(false)
+    setIsSaving(false)
     setAvailableMinutes('90')
   }
 
-  async function addTask(event: React.FormEvent<HTMLFormElement>) {
+  function editTask(task: Task) {
+    setEditingId(task.id)
+    setTitle(task.title)
+    setCourse(task.course)
+    setDueDate(task.due_date)
+    setPriority(task.priority)
+    setDifficulty(task.difficulty)
+    setEstimatedHours(String(task.estimated_hours))
+    setError('')
+    document.getElementById('task-title')?.focus()
+  }
+
+  async function saveTask(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault()
     setError('')
+
+    if (isSaving) return
+
+    const hours = Number(estimatedHours)
 
     if (!title.trim() || !course.trim() || !dueDate) {
       setError('Please complete all fields.')
       return
     }
 
+    if (!Number.isFinite(hours) || hours <= 0) {
+      setError('Estimated study hours must be greater than zero.')
+      return
+    }
+
+    const controller = new AbortController()
+    taskRequest.current = controller
+    setIsSaving(true)
+
+    const isEditing = editingId !== null
+
+    const endpoint = isEditing
+      ? `${API_URL}/tasks/${editingId}`
+      : `${API_URL}/tasks/`
+
     try {
-      const response = await fetch(`${API_URL}/tasks/`, {
-        method: 'POST',
+      const response = await fetch(endpoint, {
+        method: isEditing ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -155,8 +221,14 @@ function App() {
           title: title.trim(),
           course: course.trim(),
           due_date: dueDate,
+          priority,
+          difficulty,
+          estimated_hours: hours,
         }),
+        signal: controller.signal,
       })
+
+      if (controller.signal.aborted) return
 
       if (response.status === 401) {
         logout()
@@ -166,13 +238,87 @@ function App() {
 
       if (!response.ok) throw new Error('Could not save task')
 
-      const newTask: Task = await response.json()
-      setTasks((previous) => [...previous, newTask])
-      setTitle('')
-      setCourse('')
-      setDueDate('')
+      const savedTask: Task = await response.json()
+
+      if (controller.signal.aborted) return
+
+      if (isEditing) {
+        setTasks((previous) =>
+          previous.map((task) =>
+            task.id === savedTask.id ? savedTask : task
+          )
+        )
+      } else {
+        setTasks((previous) => [...previous, savedTask])
+      }
+
+      resetTaskForm()
+      clearStudyPlan()
     } catch {
-      setError('Unable to save task. Please try again.')
+      if (!controller.signal.aborted) {
+        setError('Unable to save task. Please try again.')
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsSaving(false)
+        taskRequest.current = null
+      }
+    }
+  }
+
+  async function deleteTask(taskId: number) {
+    if (isSaving) return
+
+    if (!window.confirm('Are you sure you want to delete this task?')) {
+      return
+    }
+
+    setError('')
+    setIsSaving(true)
+
+    const controller = new AbortController()
+    taskRequest.current = controller
+
+    try {
+      const response = await fetch(
+        `${API_URL}/tasks/${taskId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        }
+      )
+
+      if (controller.signal.aborted) return
+
+      if (response.status === 401) {
+        logout()
+        setError('Session expired. Please log in again.')
+        return
+      }
+
+      if (!response.ok) throw new Error('Could not delete task')
+
+      setTasks((previous) =>
+        previous.filter((task) => task.id !== taskId)
+      )
+
+      if (editingId === taskId) {
+        resetTaskForm()
+      }
+
+      clearStudyPlan()
+    } catch {
+      if (!controller.signal.aborted) {
+        setError('Unable to delete task. Please try again.')
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsSaving(false)
+        taskRequest.current = null
+      }
     }
   }
 
@@ -323,15 +469,16 @@ function App() {
       </header>
 
       <section>
-        <h2>Add a Task</h2>
+        <h2>{editingId !== null ? 'Edit Task' : 'Add a Task'}</h2>
 
-        <form onSubmit={addTask}>
+        <form onSubmit={saveTask}>
           <label htmlFor="task-title">Task Title</label>
           <input
             id="task-title"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="e.g. Finish networking assignment"
+            maxLength={255}
             required
           />
 
@@ -341,6 +488,7 @@ function App() {
             value={course}
             onChange={(event) => setCourse(event.target.value)}
             placeholder="e.g. COMP 343"
+            maxLength={255}
             required
           />
 
@@ -353,7 +501,61 @@ function App() {
             required
           />
 
-          <button type="submit">Add Task</button>
+          <label htmlFor="task-priority">Priority</label>
+          <select
+            id="task-priority"
+            value={priority}
+            onChange={(event) => setPriority(event.target.value)}
+          >
+            <option value="Low">Low</option>
+            <option value="Medium">Medium</option>
+            <option value="High">High</option>
+          </select>
+
+          <label htmlFor="task-difficulty">Difficulty</label>
+          <select
+            id="task-difficulty"
+            value={difficulty}
+            onChange={(event) => setDifficulty(event.target.value)}
+          >
+            <option value="Easy">Easy</option>
+            <option value="Medium">Medium</option>
+            <option value="Hard">Hard</option>
+          </select>
+
+          <label htmlFor="task-hours">Estimated Study Hours</label>
+          <input
+            id="task-hours"
+            type="number"
+            min={0.1}
+            step="any"
+            value={estimatedHours}
+            onChange={(event) =>
+              setEstimatedHours(event.target.value)
+            }
+            required
+          />
+
+          <button type="submit" disabled={isSaving}>
+            {isSaving
+              ? 'Saving...'
+              : editingId !== null
+                ? 'Save Changes'
+                : 'Add Task'}
+          </button>
+
+          {editingId !== null && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => {
+                resetTaskForm()
+                setError('')
+              }}
+            >
+              Cancel Editing
+            </button>
+          )}
         </form>
 
         {error && <p role="alert">{error}</p>}
@@ -370,6 +572,25 @@ function App() {
               <li key={task.id}>
                 <strong>{task.title}</strong>
                 <p>{task.course} - Due: {task.due_date}</p>
+                <p>Priority: {task.priority}</p>
+                <p>Difficulty: {task.difficulty}</p>
+                <p>Estimated hours: {task.estimated_hours}</p>
+
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => editTask(task)}
+                >
+                  Edit
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void deleteTask(task.id)}
+                >
+                  Delete
+                </button>
               </li>
             ))}
           </ul>
@@ -404,7 +625,9 @@ function App() {
 
           <button
             type="submit"
-            disabled={isGenerating || tasks.length === 0}
+            disabled={
+              isGenerating || isSaving || tasks.length === 0
+            }
           >
             {isGenerating
               ? 'Generating Study Plan...'

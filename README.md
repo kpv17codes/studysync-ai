@@ -16,19 +16,24 @@ The application uses a student's academic tasks, deadlines, and available study 
 - Assignment and exam tracking
 - Deadline management
 - Academic dashboard
+- Task creation, editing, and deletion
+- Task priority levels (Low, Medium, High)
+- Task difficulty levels (Easy, Medium, Hard)
+- Estimated study hours
 - Study-time availability
 - AI-assisted task prioritization
 - Automatic study schedule generation
 - Deadline-based fallback scheduling
+- Responsive task management interface
+- Task deletion confirmation
 
 ### Planned or In Development
 
 - Course management
-- Advanced task priority management
 - Academic calendar
 - Study progress tracking
 - Saved study plans
-- Task difficulty and estimated study hours
+- Integration of priority, difficulty, and estimated study hours into AI scheduling
 
 ## Technology Stack
 
@@ -94,13 +99,42 @@ flowchart LR
 
 Milestones 5 and 6 - In Progress.
 
-The application currently allows students to register, log in, create academic tasks, view saved tasks, track deadlines, and generate personalized study schedules.
+The application currently allows students to register, log in, create, view, edit, and delete academic tasks, track deadlines, and generate personalized study schedules.
 
-Authentication uses JWT tokens and secure password hashing. Each user can only access their own academic tasks.
+Students can assign priority levels, difficulty levels, and estimated study hours to individual tasks.
+
+Authentication uses JWT tokens and secure password hashing. Each user can only access, modify, and delete their own academic tasks.
 
 Tasks and user accounts are stored in PostgreSQL through a FastAPI backend and displayed in the React frontend.
 
 The AI study planner uses Ollama to prioritize academic tasks. The backend validates the AI response and calculates study sessions based on the student's available time.
+
+## Task Management
+
+Students can manage academic tasks directly from the dashboard.
+
+Each task contains:
+
+- Task title
+- Course
+- Due date
+- Priority
+- Difficulty
+- Estimated study hours
+
+### Default Task Values
+
+| Attribute | Default |
+|-----------|---------|
+| Priority | Medium |
+| Difficulty | Medium |
+| Estimated study hours | 1.0 |
+
+Students can edit existing tasks without creating duplicate entries. Task deletion requires confirmation to prevent accidental removal.
+
+All task operations require authentication. Users cannot access, modify, or delete tasks belonging to another account.
+
+Task information is stored permanently in PostgreSQL.
 
 ## AI Study Planner
 
@@ -121,7 +155,7 @@ Study sessions are generated in blocks of up to 30 minutes. The total scheduled 
 
 ### Fallback Mechanism
 
-If Ollama is unavailable, exceeds the configured request timeout, or returns an invalid response, the backend automatically generates a schedule based on task deadlines.
+If Ollama is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule based on task deadlines.
 
 The frontend identifies whether the schedule uses AI-generated priorities or fallback scheduling.
 
@@ -165,6 +199,12 @@ If Ollama is unavailable, the application can still generate deadline-based stud
 ### Application Setup
 
 1. Clone the repository.
+
+```bash
+git clone https://github.com/kpv17codes/studysync-ai.git
+cd studysync-ai
+```
+
 2. Copy `.env.example` to `.env`.
 3. Replace the placeholder database passwords with your local password.
 4. Generate a JWT secret using:
@@ -185,21 +225,51 @@ Never commit the `.env` file or share database passwords and JWT secrets.
 
 ### Updating an Existing Database
 
-If the application was previously used during Milestone 4, the existing database requires an update to support user-specific tasks.
+Existing databases created during earlier milestones require a schema update to support user-specific tasks, priority, difficulty, and estimated study hours.
 
-After starting the containers and confirming that the backend has created the users table, run:
+Back up important database data before performing a schema update.
+
+Start the database container:
 
 ```bash
-docker compose exec db psql -U studysync -d studysync -c "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id);"
+docker compose up -d db
 ```
+
+Wait until the database is ready before running the following commands.
+
+Create the users table if it does not already exist:
+
+```bash
+docker compose exec db psql -U studysync -d studysync -c "CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, email VARCHAR(255) UNIQUE NOT NULL, hashed_password VARCHAR(255) NOT NULL);"
+```
+
+Add the required task attributes:
+
+```bash
+docker compose exec db psql -U studysync -d studysync -c "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id), ADD COLUMN IF NOT EXISTS priority VARCHAR(20) NOT NULL DEFAULT 'Medium', ADD COLUMN IF NOT EXISTS difficulty VARCHAR(20) NOT NULL DEFAULT 'Medium', ADD COLUMN IF NOT EXISTS estimated_hours DOUBLE PRECISION NOT NULL DEFAULT 1.0;"
+```
+
+Create the user ID index:
 
 ```bash
 docker compose exec db psql -U studysync -d studysync -c "CREATE INDEX IF NOT EXISTS ix_tasks_user_id ON tasks(user_id);"
 ```
 
+Rebuild and start the application:
+
+```bash
+docker compose up --build -d
+```
+
 Existing tasks are preserved but are not automatically assigned to newly registered accounts.
 
 Fresh installations do not require this manual database update.
+
+### Docker Build Optimization
+
+The frontend includes a `.dockerignore` file that excludes local dependencies, build artifacts, Git files, and log files from the Docker build context.
+
+This reduces unnecessary file transfers during Docker builds and prevents local Node.js dependencies from being copied into the container.
 
 ### Application URLs
 
@@ -212,11 +282,15 @@ Fresh installations do not require this manual database update.
 1. Open the frontend.
 2. Register using an email address and a password of at least eight characters.
 3. Log in using the registered credentials.
-4. Create and view academic tasks.
-5. Enter available study time in minutes.
-6. Select Generate Study Plan.
-7. Review the generated study schedule.
-8. Log out when finished.
+4. Enter a task title, course, and due date.
+5. Select the task priority and difficulty.
+6. Enter the estimated study hours.
+7. Select Add Task.
+8. View, edit, or delete existing tasks from the dashboard.
+9. Enter available study time in minutes.
+10. Select Generate Study Plan.
+11. Review the generated study schedule.
+12. Log out when finished.
 
 ### API Endpoints
 
@@ -225,11 +299,51 @@ Fresh installations do not require this manual database update.
 | POST | /auth/register | Register a new account |
 | POST | /auth/login | Log in and receive a JWT token |
 | GET | /tasks/ | Retrieve the authenticated user's tasks |
-| POST | /tasks/ | Create a task for the authenticated user |
+| POST | /tasks/ | Create a task |
+| PUT | /tasks/{task_id} | Update an existing task |
+| DELETE | /tasks/{task_id} | Delete an existing task |
 | POST | /study-plans/generate | Generate a personalized study schedule |
 | GET | /health | Check backend availability |
 
 Task and study plan endpoints require a valid Bearer token.
+
+### Task Request Example
+
+```json
+{
+  "title": "Complete Machine Learning Project",
+  "course": "DATA 434",
+  "due_date": "2026-12-07",
+  "priority": "High",
+  "difficulty": "Hard",
+  "estimated_hours": 4.5
+}
+```
+
+### Task Response Example
+
+```json
+{
+  "id": 1,
+  "title": "Complete Machine Learning Project",
+  "course": "DATA 434",
+  "due_date": "2026-12-07",
+  "priority": "High",
+  "difficulty": "Hard",
+  "estimated_hours": 4.5
+}
+```
+
+### Task Validation
+
+- Task titles and course names must not be empty.
+- Task titles and course names cannot exceed 255 characters.
+- A due date is required.
+- Priority must be Low, Medium, or High.
+- Difficulty must be Easy, Medium, or Hard.
+- Estimated study hours must be greater than zero.
+- Users must be authenticated to manage tasks.
+- Users can only manage tasks associated with their own accounts.
 
 ### Study Plan Request Example
 
@@ -266,16 +380,25 @@ From the `backend` directory, run:
 python -m pip install -r requirements.txt
 ```
 
-The backend currently has 26 automated tests covering:
+The backend currently has 53 automated tests covering:
 
 - API health checks
 - Input validation
 - Task creation and retrieval
+- Task editing and deletion
+- Task priority validation
+- Task difficulty validation
+- Estimated study hours validation
+- Default task attributes
 - User registration and login
 - Duplicate account prevention
 - Unauthorized access
 - Invalid JWT tokens
 - Account isolation
+- Prevention of unauthorized task modifications
+- Prevention of unauthorized task deletion
+- Handling of nonexistent tasks
+- Persistence of task updates
 - AI-assisted study plan generation
 - Fallback scheduling
 - Invalid study-time availability
@@ -296,21 +419,67 @@ From the project root, run this command in PowerShell:
 
 This runs:
 
-- 26 automated tests using Pytest
+- 53 automated tests using Pytest
 - Code quality checks using Ruff
 - Type checking using Mypy
 
 ### Latest Backend Test Results
 
+December 1, 2026
+
 | Check | Result |
 |-------|--------|
-| Pytest | 26 passed |
+| Pytest | 53 passed |
 | Ruff | All checks passed |
 | Mypy | No issues found in 8 source files |
+| Test execution time | 18.17 seconds |
 
-One nonblocking dependency deprecation warning was reported.
+One nonblocking warning was reported.
 
 All checks must pass before merging changes.
+
+### Frontend Testing
+
+Node.js and npm are required to run the frontend build locally.
+
+From the frontend directory, run:
+
+```bash
+npm ci
+npm run build
+npm audit
+```
+
+### Latest Frontend Test Results
+
+December 1, 2026
+
+| Check | Result |
+|-------|--------|
+| TypeScript compilation | Passed |
+| Vite production build | Passed |
+| npm security audit | 0 reported vulnerabilities |
+| Task form styling | Verified |
+| Docker application startup | Passed |
+
+Ten dependency vulnerabilities were initially identified during the npm security audit. The dependencies were updated using `npm audit fix`, and the production build was tested again successfully.
+
+### Manual Task Management Testing
+
+The task management functionality was tested through Swagger UI and the React dashboard.
+
+Verified functionality includes:
+
+- Creating academic tasks
+- Retrieving saved tasks
+- Editing existing tasks
+- Updating task priority and difficulty
+- Updating estimated study hours
+- Displaying updated task information
+- Deleting tasks
+- Confirming task deletion
+- Canceling task deletion
+- Displaying styled dropdown menus and input fields
 
 ### Manual AI Integration Testing
 
@@ -331,22 +500,34 @@ Performance may vary depending on hardware, model loading time, and the number o
 ## Project Structure
 
 - `frontend/` - React and TypeScript application
+- `frontend/src/App.tsx` - Main application interface
+- `frontend/src/App.css` - Dashboard styling
+- `frontend/.dockerignore` - Docker build exclusions
 - `backend/app/` - FastAPI application, database models, authentication, and API routes
+- `backend/app/models.py` - Database models
+- `backend/app/tasks.py` - Task management endpoints
+- `backend/app/auth.py` - Authentication endpoints
+- `backend/app/security.py` - Password hashing and JWT handling
 - `backend/app/study_planner.py` - Ollama integration and AI response validation
 - `backend/app/study_plans.py` - Study schedule generation endpoint
 - `backend/tests/` - Automated backend tests
 - `docs/` - Requirements, architecture, and milestone documentation
 - `compose.yaml` - Docker Compose configuration
 - `.env.example` - Environment variable template
+- `run-tests.ps1` - Backend testing and code quality checks
 
 ## Current Limitations
 
 - Generated study plans are not yet stored permanently.
-- Task difficulty and estimated study hours are not yet included in scheduling.
+- Task priority, difficulty, and estimated study hours are stored but are not yet incorporated into AI scheduling.
+- The academic calendar is still under development.
+- Study availability is currently entered as a total number of minutes rather than specific availability periods.
 - Study sessions use a maximum duration of 30 minutes.
 - AI performance depends on local hardware and model availability.
 - Larger task lists require additional AI performance testing.
 - The AI response parser requires additional dedicated automated tests.
+- The end-to-end study plan response time requirement requires further verification.
+- Due dates are currently stored as strings without strict calendar-date validation.
 - Authentication tokens expire after 60 minutes.
 - Refreshing the frontend requires the user to log in again.
 - Tasks created before authentication was implemented are not automatically assigned to user accounts.
