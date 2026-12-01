@@ -137,3 +137,15 @@
     font-size: 2rem;
   }
 }
+
+.dashboard li button:last-child:not(:first-of-type) {
+  background-color: #dc2626;
+}
+
+.dashboard li button:only-of-type {
+  background-color: #8b5cf6;
+}
+
+.dashboard li button:only-of-type:hover {
+  background-color: #7c3aed;
+}

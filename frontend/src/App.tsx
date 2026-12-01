@@ -1,4 +1,3 @@
-
 import { useEffect, useState, useRef } from 'react'
 import './App.css'
 
@@ -12,7 +11,21 @@ type Task = {
   estimated_hours: number
 }
 
+type AvailabilityPeriod = {
+  date: string
+  start_time: string
+  end_time: string
+}
+
+const emptyPeriod = (): AvailabilityPeriod => ({
+  date: "", start_time: "09:00", end_time: "10:00",
+})
+
 type StudyPlan = {
+  id: number
+  created_at: string
+  available_minutes: number
+  availability_periods: AvailabilityPeriod[]
   plan: string
   source: string
 }
@@ -36,7 +49,10 @@ function App() {
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const [availableMinutes, setAvailableMinutes] = useState('90')
+  const [periods, setPeriods] = useState<AvailabilityPeriod[]>([emptyPeriod()])
+  const [savedPlans, setSavedPlans] = useState<StudyPlan[]>([])
+  const [historyError, setHistoryError] = useState('')
+  const [loadingHistory, setLoadingHistory] = useState(false)
   const [studyPlan, setStudyPlan] = useState<StudyPlan | null>(null)
   const [isGenerating, setIsGenerating] = useState(false)
   const [planError, setPlanError] = useState('')
@@ -64,6 +80,10 @@ function App() {
           taskRequest.current?.abort()
           setToken('')
           setTasks([])
+          setSavedPlans([])
+          setPeriods([emptyPeriod()])
+          setLoadingHistory(false)
+          setHistoryError('')
           setStudyPlan(null)
           setIsGenerating(false)
           setIsSaving(false)
@@ -90,7 +110,26 @@ function App() {
       }
     }
 
+    async function loadHistory() {
+      setLoadingHistory(true)
+      setHistoryError('')
+      try {
+        const response = await fetch(`${API_URL}/study-plans/`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error('Could not load saved plans.')
+        const data: StudyPlan[] = await response.json()
+        if (!controller.signal.aborted) setSavedPlans(data)
+      } catch {
+        if (!controller.signal.aborted) setHistoryError('Unable to load saved plans. Log in again to retry.')
+      } finally {
+        if (!controller.signal.aborted) setLoadingHistory(false)
+      }
+    }
+
     void loadTasks()
+    void loadHistory()
     return () => controller.abort()
   }, [token])
 
@@ -165,7 +204,10 @@ function App() {
     setError('')
     setMessage('')
     setIsSaving(false)
-    setAvailableMinutes('90')
+    setPeriods([emptyPeriod()])
+    setSavedPlans([])
+    setHistoryError('')
+    setLoadingHistory(false)
   }
 
   function editTask(task: Task) {
@@ -328,10 +370,24 @@ function App() {
     event.preventDefault()
     setPlanError('')
 
-    const minutes = Number(availableMinutes)
-
-    if (!Number.isInteger(minutes) || minutes < 15 || minutes > 720) {
-      setPlanError('Enter a study time between 15 and 720 minutes.')
+    const toMinutes = (value: string) => {
+      const [hours, minutes] = value.split(':').map(Number)
+      return hours * 60 + minutes
+    }
+    if (periods.some(p => !p.date || !p.start_time || !p.end_time || p.start_time >= p.end_time)) {
+      setPlanError('Enter a date and an end time after the start time for every period.')
+      return
+    }
+    const ordered = [...periods].sort((a, b) =>
+      `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`)
+    )
+    if (ordered.some((p, i) => i > 0 && p.date === ordered[i - 1].date && p.start_time < ordered[i - 1].end_time)) {
+      setPlanError('Availability periods cannot overlap.')
+      return
+    }
+    const total = periods.reduce((sum, p) => sum + toMinutes(p.end_time) - toMinutes(p.start_time), 0)
+    if (total < 15 || total > 720) {
+      setPlanError('Total study time must be between 15 and 720 minutes.')
       return
     }
 
@@ -357,7 +413,7 @@ function App() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            available_minutes: minutes,
+            availability_periods: ordered,
           }),
           signal: controller.signal,
         }
@@ -383,6 +439,7 @@ function App() {
 
       if (!controller.signal.aborted) {
         setStudyPlan(data)
+        setSavedPlans(previous => [data, ...previous.filter(p => p.id !== data.id)])
       }
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -536,7 +593,7 @@ function App() {
             required
           />
 
-          <button type="submit" disabled={isSaving}>
+          <button type="submit" disabled={isSaving || isGenerating}>
             {isSaving
               ? 'Saving...'
               : editingId !== null
@@ -547,7 +604,7 @@ function App() {
           {editingId !== null && (
             <button
               type="button"
-              disabled={isSaving}
+              disabled={isSaving || isGenerating}
               onClick={() => {
                 resetTaskForm()
                 setError('')
@@ -578,7 +635,7 @@ function App() {
 
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isGenerating}
                   onClick={() => editTask(task)}
                 >
                   Edit
@@ -586,7 +643,7 @@ function App() {
 
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isGenerating}
                   onClick={() => void deleteTask(task.id)}
                 >
                   Delete
@@ -597,7 +654,7 @@ function App() {
         )}
       </section>
 
-      <section>
+      <section id="study-planner">
         <h2>AI Study Planner</h2>
 
         <p>
@@ -606,27 +663,40 @@ function App() {
         </p>
 
         <form onSubmit={generatePlan}>
-          <label htmlFor="available-minutes">
-            Available Study Time (minutes)
-          </label>
-
-          <input
-            id="available-minutes"
-            type="number"
-            min={15}
-            max={720}
-            step={1}
-            value={availableMinutes}
-            onChange={(event) =>
-              setAvailableMinutes(event.target.value)
-            }
-            required
-          />
+          {periods.map((period, index) => (
+            <fieldset key={index} disabled={isGenerating}>
+              <legend>Availability period {index + 1}</legend>
+              {(['date', 'start_time', 'end_time'] as const).map(field => (
+                <div key={field}>
+                  <label htmlFor={`period-${index}-${field}`}>
+                    {field === 'date' ? 'Date' : field === 'start_time' ? 'Start time' : 'End time'}
+                  </label>
+                  <input
+                    id={`period-${index}-${field}`}
+                    type={field === 'date' ? 'date' : 'time'}
+                    value={period[field]}
+                    onChange={event => setPeriods(previous => previous.map((p, i) =>
+                      i === index ? { ...p, [field]: event.target.value } : p
+                    ))}
+                    required
+                  />
+                </div>
+              ))}
+              <button type="button" disabled={periods.length === 1}
+                onClick={() => setPeriods(previous => previous.filter((_, i) => i !== index))}>
+                Remove period
+              </button>
+            </fieldset>
+          ))}
+          <button type="button" disabled={isGenerating}
+            onClick={() => setPeriods(previous => [...previous, emptyPeriod()])}>
+            Add availability period
+          </button>
 
           <button
             type="submit"
             disabled={
-              isGenerating || isSaving || tasks.length === 0
+              isGenerating || isSaving || loadingHistory || tasks.length === 0
             }
           >
             {isGenerating
@@ -638,8 +708,9 @@ function App() {
         {planError && <p role="alert">{planError}</p>}
 
         {studyPlan && (
-          <div aria-live="polite">
+          <div id="study-plan-result" aria-live="polite">
             <h3>Your Study Plan</h3>
+            <p>Saved plan · {studyPlan.available_minutes} available minutes</p>
 
             <p>
               {studyPlan.source === 'ai'
@@ -658,6 +729,26 @@ function App() {
                 ))}
             </ul>
           </div>
+        )}
+      </section>
+      <section>
+        <h2>Saved Study Plans ({savedPlans.length})</h2>
+        {historyError && <p role="alert">{historyError}</p>}
+        {loadingHistory ? <p>Loading saved plans...</p> : savedPlans.length === 0 ? (
+          <p>No saved plans yet.</p>
+        ) : (
+          <ul>
+            {savedPlans.map(plan => (
+              <li key={plan.id}>
+                <strong>{new Date(plan.created_at).toLocaleString()}</strong>
+                <p>{plan.available_minutes} minutes · {plan.source === 'ai' ? 'AI-assisted' : 'Fallback'}</p>
+                <button type="button" disabled={isGenerating} onClick={() => {
+                  setStudyPlan(plan)
+                  document.getElementById('study-planner')?.scrollIntoView({ behavior: 'smooth' })
+                }}>View plan</button>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     </main>
