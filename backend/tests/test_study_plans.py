@@ -541,3 +541,210 @@ def test_schedule_respects_workload_with_periods(
     assert "09:00 - 09:15" in plan
     assert "Unused study time: 45 minutes." in plan
     assert plan.count("Short assignment") == 1
+
+
+
+def test_generated_plan_is_saved(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Final project",
+        "2026-12-06",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    generated = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 60},
+        headers=auth_headers,
+    )
+
+    assert generated.status_code == 200
+
+    response = client.get(
+        "/study-plans/",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0] == generated.json()
+
+
+def test_retrieve_individual_saved_plan(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Homework",
+        "2026-12-06",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    generated = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    assert generated.status_code == 200
+    plan_id = generated.json()["id"]
+
+    response = client.get(
+        f"/study-plans/{plan_id}",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == generated.json()
+
+
+def test_saved_plan_account_isolation(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Private assignment",
+        "2026-12-06",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    generated = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    assert generated.status_code == 200
+    plan_id = generated.json()["id"]
+
+    second_headers = create_account(
+        client, "second-planner@example.com"
+    )
+
+    response = client.get(
+        "/study-plans/",
+        headers=second_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+    response = client.get(
+        f"/study-plans/{plan_id}",
+        headers=second_headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_saved_plans_require_authentication(client):
+    response = client.get("/study-plans/")
+    assert response.status_code == 401
+
+    response = client.get("/study-plans/1")
+    assert response.status_code == 401
+
+
+def test_saved_plan_history(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Final exam",
+        "2026-12-06",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: None,
+    )
+
+    first = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 30},
+        headers=auth_headers,
+    )
+
+    second = client.post(
+        "/study-plans/generate",
+        json={"available_minutes": 60},
+        headers=auth_headers,
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+
+    response = client.get(
+        "/study-plans/",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    plans = response.json()
+
+    assert len(plans) == 2
+    assert plans[0]["id"] == second.json()["id"]
+    assert plans[1]["id"] == first.json()["id"]
+
+
+def test_saved_plan_preserves_availability(
+    client, auth_headers, monkeypatch
+):
+    add_task(
+        client, auth_headers, "Study session",
+        "2026-12-06",
+    )
+
+    monkeypatch.setattr(
+        "app.study_plans.generate_study_plan",
+        lambda prompt, task_count: [1],
+    )
+
+    generated = client.post(
+        "/study-plans/generate",
+        json={
+            "availability_periods": [
+                {
+                    "date": "2026-12-02",
+                    "start_time": "09:00",
+                    "end_time": "10:00",
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+
+    assert generated.status_code == 200
+
+    plan_id = generated.json()["id"]
+
+    response = client.get(
+        f"/study-plans/{plan_id}",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()
+
+    assert plan["source"] == "ai"
+    assert plan["available_minutes"] == 60
+    assert plan["availability_periods"] == [
+        {
+            "date": "2026-12-02",
+            "start_time": "09:00:00",
+            "end_time": "10:00:00",
+        }
+    ]
+    assert plan["created_at"]

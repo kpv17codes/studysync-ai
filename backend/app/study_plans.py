@@ -1,5 +1,7 @@
 
+import json
 import math
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,7 +12,7 @@ from sqlalchemy.orm import Session
 from .auth import get_current_user
 from .availability import AvailabilityPeriod, validate_availability
 from .database import get_db
-from .models import TaskDB, UserDB
+from .models import StudyPlanDB, TaskDB, UserDB
 from .study_planner import generate_study_plan
 
 router = APIRouter(prefix="/study-plans", tags=["Study Plans"])
@@ -74,12 +76,69 @@ class StudyPlanRequest(BaseModel):
 
 
 class StudyPlanResponse(BaseModel):
+    id: int
     plan: str
     source: str
+    available_minutes: int
+    availability_periods: list[AvailabilityPeriod]
+    created_at: datetime
 
 
 def format_time(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def serialize_plan(plan: StudyPlanDB) -> StudyPlanResponse:
+    return StudyPlanResponse(
+        id=plan.id,
+        plan=plan.plan,
+        source=plan.source,
+        available_minutes=plan.available_minutes,
+        availability_periods=[
+            AvailabilityPeriod.model_validate(period)
+            for period in json.loads(plan.availability_json)
+        ],
+        created_at=plan.created_at,
+    )
+
+
+@router.get("/", response_model=list[StudyPlanResponse])
+def get_saved_plans(
+    db: DbSession,
+    user: CurrentUser,
+):
+    plans = db.scalars(
+        select(StudyPlanDB)
+        .where(StudyPlanDB.user_id == user.id)
+        .order_by(
+            StudyPlanDB.created_at.desc(),
+            StudyPlanDB.id.desc(),
+        )
+    ).all()
+
+    return [serialize_plan(plan) for plan in plans]
+
+
+@router.get("/{plan_id}", response_model=StudyPlanResponse)
+def get_saved_plan(
+    plan_id: int,
+    db: DbSession,
+    user: CurrentUser,
+):
+    plan = db.scalar(
+        select(StudyPlanDB).where(
+            StudyPlanDB.id == plan_id,
+            StudyPlanDB.user_id == user.id,
+        )
+    )
+
+    if plan is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Study plan not found.",
+        )
+
+    return serialize_plan(plan)
 
 
 @router.post("/generate", response_model=StudyPlanResponse)
@@ -243,7 +302,21 @@ def create_study_plan(
             f"\nUnused study time: {remaining} minutes."
         )
 
-    return StudyPlanResponse(
+    saved_plan = StudyPlanDB(
+        user_id=user.id,
         plan="\n".join(sessions),
         source=source,
+        available_minutes=request.total_minutes,
+        availability_json=json.dumps(
+            [
+                period.model_dump(mode="json")
+                for period in request.availability_periods
+            ]
+        ),
     )
+
+    db.add(saved_plan)
+    db.commit()
+    db.refresh(saved_plan)
+
+    return serialize_plan(saved_plan)
