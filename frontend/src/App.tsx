@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+
+import { useEffect, useState, useRef } from 'react'
 import './App.css'
 
 type Task = {
@@ -6,6 +7,11 @@ type Task = {
   title: string
   course: string
   due_date: string
+}
+
+type StudyPlan = {
+  plan: string
+  source: string
 }
 
 const API_URL = 'http://localhost:8000'
@@ -22,6 +28,12 @@ function App() {
   const [dueDate, setDueDate] = useState('')
   const [error, setError] = useState('')
 
+  const [availableMinutes, setAvailableMinutes] = useState('90')
+  const [studyPlan, setStudyPlan] = useState<StudyPlan | null>(null)
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [planError, setPlanError] = useState('')
+  const planRequest = useRef<AbortController | null>(null)
+
   useEffect(() => {
     if (!token) return
 
@@ -36,9 +48,15 @@ function App() {
           signal: controller.signal,
         })
 
+        if (controller.signal.aborted) return
+
         if (response.status === 401) {
+          planRequest.current?.abort()
           setToken('')
           setTasks([])
+          setStudyPlan(null)
+          setIsGenerating(false)
+          setPlanError('')
           setError('Session expired. Please log in again.')
           return
         }
@@ -100,6 +118,8 @@ function App() {
   }
 
   function logout() {
+    planRequest.current?.abort()
+    planRequest.current = null
     setToken('')
     setTasks([])
     setEmail('')
@@ -109,6 +129,10 @@ function App() {
     setDueDate('')
     setError('')
     setMessage('')
+    setStudyPlan(null)
+    setPlanError('')
+    setIsGenerating(false)
+    setAvailableMinutes('90')
   }
 
   async function addTask(event: React.FormEvent<HTMLFormElement>) {
@@ -149,6 +173,84 @@ function App() {
       setDueDate('')
     } catch {
       setError('Unable to save task. Please try again.')
+    }
+  }
+
+  async function generatePlan(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault()
+    setPlanError('')
+
+    const minutes = Number(availableMinutes)
+
+    if (!Number.isInteger(minutes) || minutes < 15 || minutes > 720) {
+      setPlanError('Enter a study time between 15 and 720 minutes.')
+      return
+    }
+
+    if (tasks.length === 0) {
+      setPlanError('Add at least one academic task first.')
+      return
+    }
+
+    planRequest.current?.abort()
+
+    const controller = new AbortController()
+    planRequest.current = controller
+
+    setIsGenerating(true)
+
+    try {
+      const response = await fetch(
+        `${API_URL}/study-plans/generate`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            available_minutes: minutes,
+          }),
+          signal: controller.signal,
+        }
+      )
+
+      if (controller.signal.aborted) return
+
+      if (response.status === 401) {
+        logout()
+        setError('Session expired. Please log in again.')
+        return
+      }
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === 'string'
+            ? data.detail
+            : 'Could not generate study plan.'
+        )
+      }
+
+      if (!controller.signal.aborted) {
+        setStudyPlan(data)
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setPlanError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to generate study plan.'
+        )
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsGenerating(false)
+        planRequest.current = null
+      }
     }
   }
 
@@ -271,6 +373,68 @@ function App() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <section>
+        <h2>AI Study Planner</h2>
+
+        <p>
+          Generate a personalized study schedule based on
+          your tasks, deadlines, and available time.
+        </p>
+
+        <form onSubmit={generatePlan}>
+          <label htmlFor="available-minutes">
+            Available Study Time (minutes)
+          </label>
+
+          <input
+            id="available-minutes"
+            type="number"
+            min={15}
+            max={720}
+            step={1}
+            value={availableMinutes}
+            onChange={(event) =>
+              setAvailableMinutes(event.target.value)
+            }
+            required
+          />
+
+          <button
+            type="submit"
+            disabled={isGenerating || tasks.length === 0}
+          >
+            {isGenerating
+              ? 'Generating Study Plan...'
+              : 'Generate Study Plan'}
+          </button>
+        </form>
+
+        {planError && <p role="alert">{planError}</p>}
+
+        {studyPlan && (
+          <div aria-live="polite">
+            <h3>Your Study Plan</h3>
+
+            <p>
+              {studyPlan.source === 'ai'
+                ? 'AI-generated task priorities'
+                : 'AI unavailable. Using deadline-based scheduling.'}
+            </p>
+
+            <ul>
+              {studyPlan.plan
+                .split('\n')
+                .filter((line) => line.trim())
+                .map((line, index) => (
+                  <li key={index}>
+                    {line.replace(/^-\s*/, '')}
+                  </li>
+                ))}
+            </ul>
+          </div>
         )}
       </section>
     </main>
