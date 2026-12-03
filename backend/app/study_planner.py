@@ -1,3 +1,4 @@
+
 import json
 import os
 from urllib.error import URLError
@@ -45,10 +46,18 @@ def generate_study_plan(
         with urlopen(request, timeout=8) as response:
             result = json.loads(response.read())
 
+        if not isinstance(result, dict):
+            return None
+
         if result.get("done_reason") != "stop":
             return None
 
-        order = json.loads(result.get("response", ""))
+        raw_order = result.get("response")
+
+        if not isinstance(raw_order, str):
+            return None
+
+        order = json.loads(raw_order)
 
         if not isinstance(order, list):
             return None
@@ -61,5 +70,5 @@ def generate_study_plan(
 
         return order
 
-    except (URLError, TimeoutError, ValueError):
+    except (URLError, OSError, ValueError):
         return None
