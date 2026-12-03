@@ -1,0 +1,161 @@
+.calendar-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 20px 0;
+}
+
+.calendar-navigation h3 {
+  flex: 1;
+  text-align: center;
+  margin: 0;
+}
+
+.dashboard .calendar-navigation button {
+  margin: 0;
+  padding: 10px 16px;
+}
+
+.calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.calendar-legend span {
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.calendar-weekday {
+  text-align: center;
+  font-weight: 600;
+  color: #a1a1aa;
+  padding: 10px 0;
+}
+
+.dashboard .calendar-day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+  min-height: 105px;
+  padding: 8px;
+  margin: 0;
+  background: #18181b;
+  border: 1px solid #3f3f46;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.dashboard .calendar-day:hover {
+  background: #353044;
+  border-color: #a78bfa;
+}
+
+.calendar-day-number {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.dashboard .calendar-today {
+  border: 2px solid #a78bfa;
+}
+
+.dashboard .calendar-today .calendar-day-number {
+  color: #c4b5fd;
+}
+
+.dashboard .calendar-selected {
+  background: #352750;
+  border-color: #a78bfa;
+}
+
+.calendar-empty {
+  min-height: 105px;
+  background: #20202b;
+  border-radius: 8px;
+}
+
+.calendar-task {
+  display: block;
+  padding: 4px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.priority-high {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.priority-medium {
+  background: #713f12;
+  color: #fef08a;
+}
+
+.priority-low {
+  background: #14532d;
+  color: #bbf7d0;
+}
+
+.calendar-more {
+  font-size: 0.7rem;
+  color: #c4b5fd;
+}
+
+.calendar-details {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #52525b;
+}
+
+.calendar-details h3 {
+  margin-top: 0;
+  color: #c4b5fd;
+}
+
+@media (max-width: 600px) {
+  .calendar-grid {
+    gap: 3px;
+  }
+
+  .dashboard .calendar-day {
+    min-height: 80px;
+    padding: 4px;
+  }
+
+  .calendar-empty {
+    min-height: 80px;
+  }
+
+  .calendar-task {
+    font-size: 0.6rem;
+  }
+
+  .calendar-weekday {
+    font-size: 0.7rem;
+  }
+
+  .calendar-navigation h3 {
+    font-size: 1rem;
+  }
+
+  .dashboard .calendar-navigation button {
+    padding: 8px;
+  }
+}

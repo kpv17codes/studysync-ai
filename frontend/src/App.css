@@ -149,3 +149,59 @@
 .dashboard li button:only-of-type:hover {
   background-color: #7c3aed;
 }
+/* Responsive dashboard layout */
+.dashboard {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dashboard section {
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.dashboard fieldset {
+  min-width: 0;
+  box-sizing: border-box;
+  margin-inline: 0;
+}
+
+@media (max-width: 600px) {
+  .dashboard {
+    width: 100%;
+    padding: 16px 8px;
+  }
+
+  .dashboard section {
+    padding: 12px;
+  }
+
+  .dashboard .calendar-navigation {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .dashboard .calendar-navigation h3 {
+    min-width: 0;
+    font-size: 0.9rem;
+  }
+
+  .dashboard .calendar-day {
+    min-height: 65px;
+    padding: 3px;
+  }
+
+  .calendar-empty {
+    min-height: 65px;
+  }
+
+  .calendar-legend {
+    gap: 5px;
+  }
+
+  .calendar-legend span {
+    font-size: 0.65rem;
+    padding: 4px 6px;
+  }
+}

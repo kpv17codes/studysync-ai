@@ -25,13 +25,14 @@ The application uses a student's academic tasks, deadlines, and available study 
 - AI-assisted task prioritization
 - Automatic study schedule generation
 - Deadline-based fallback scheduling
-- Responsive task management interface
+- Monthly academic calendar with color-coded task deadlines
+- Month navigation, today highlighting, and selected-date task details
+- Responsive dashboard and calendar interface
 - Task deletion confirmation
 
 ### Planned or In Development
 
 - Course management
-- Academic calendar
 - Study progress tracking
 
 ## Technology Stack
@@ -75,6 +76,10 @@ The application uses a student's academic tasks, deadlines, and available study 
 - Pytest
 - Ruff
 - Mypy
+- Vitest
+- React Testing Library
+- jsdom
+- ESLint
 
 ## System Architecture
 
@@ -98,7 +103,7 @@ flowchart LR
 
 Milestones 5 and 6 - In Progress.
 
-The application currently allows students to register, log in, create, view, edit, and delete academic tasks, track deadlines, and generate personalized study schedules.
+The application currently allows students to register, log in, create, view, edit, and delete academic tasks, track deadlines in a monthly academic calendar, and generate personalized study schedules.
 
 Students can assign priority levels, difficulty levels, and estimated study hours to individual tasks.
 
@@ -134,6 +139,21 @@ Students can edit existing tasks without creating duplicate entries. Task deleti
 All task operations require authentication. Users cannot access, modify, or delete tasks belonging to another account.
 
 Task information is stored permanently in PostgreSQL.
+
+## Academic Calendar
+
+The dashboard includes a monthly calendar that displays the authenticated user's academic tasks on their due dates.
+
+- Navigate to previous and next months, including across year boundaries.
+- Return to the current date using the Today button.
+- View color-coded priorities: red for High, yellow for Medium, and green for Low.
+- Select a date to view task titles, courses, priorities, difficulty levels, and estimated study hours.
+- View up to two task titles per calendar cell, with an additional task count when needed.
+- Automatically reflect task creation, editing, and deletion using the existing task state.
+
+The calendar reuses the existing task API and does not require a new database table or additional API requests. Tasks remain available after logging in again because they are stored in PostgreSQL.
+
+The calendar displays task deadlines, not generated study sessions. Responsive styling was adjusted to fit a 393-pixel mobile viewport.
 
 ## AI Study Planner
 
@@ -295,11 +315,12 @@ This reduces unnecessary file transfers during Docker builds and prevents local 
 6. Enter the estimated study hours.
 7. Select Add Task.
 8. View, edit, or delete existing tasks from the dashboard.
-9. Add one or more availability periods with a date, start time, and end time.
-10. Select Generate Study Plan.
-11. Review the generated study schedule and its scheduling source.
-12. Open Saved Study Plans and select View plan to review an earlier schedule.
-13. Log out when finished.
+9. Open the Academic Calendar, navigate between months, and select a date to view its tasks.
+10. Add one or more availability periods with a date, start time, and end time.
+11. Select Generate Study Plan.
+12. Review the generated study schedule and its scheduling source.
+13. Open Saved Study Plans and select View plan to review an earlier schedule.
+14. Log out when finished.
 
 ### API Endpoints
 
@@ -397,6 +418,8 @@ PostgreSQL data persists in a Docker volume.
 
 ## Testing
 
+As of December 3, 2026, the project has 97 passing automated tests: 85 backend tests and 12 frontend calendar tests.
+
 From the `backend` directory, run:
 
 ```bash
@@ -451,18 +474,28 @@ This runs:
 - Code quality checks using Ruff
 - Type checking using Mypy
 
+Alternatively, from the `backend` directory, run:
+
+```bash
+python -m pytest -q
+python -m ruff check .
+python -m mypy --explicit-package-bases app
+```
+
+The explicit package bases option resolves module discovery for the current package structure.
+
 ### Latest Backend Test Results
 
-December 1, 2026
+December 3, 2026
 
 | Check | Result |
 |-------|--------|
 | Pytest | 85 passed |
 | Ruff | All checks passed |
 | Mypy | No issues found in 9 source files |
-| Test execution time | 10.83 seconds |
+| Test execution time | 26.46 seconds |
 
-One nonblocking Starlette TestClient/httpx deprecation warning was reported.
+One nonblocking warning was reported in the latest run. Earlier runs reported a Starlette TestClient/httpx deprecation warning.
 
 All checks must pass before merging changes.
 
@@ -474,21 +507,31 @@ From the frontend directory, run:
 
 ```bash
 npm ci
+npm test
+npm run lint
 npm run build
 npm audit
 ```
 
+The 12 calendar component tests use Vitest, React Testing Library, and jsdom. They cover current month display, today highlighting, task placement, priority classes, selected-date details, empty dates, month navigation, year transitions, returning to today, task edits, task deletion, and empty task lists.
+
+Run `npm run test:watch` for interactive test development.
+
 ### Latest Frontend Test Results
 
-December 1, 2026
+December 3, 2026
 
 | Check | Result |
 |-------|--------|
 | TypeScript compilation | Passed |
 | Vite production build | Passed |
-| npm security audit (earlier December 1 task-management build) | 0 reported vulnerabilities |
+| Vitest | 12 passed |
+| ESLint | Passed |
+| npm security audit | 0 reported vulnerabilities |
 | Task form styling | Verified |
 | Docker application startup | Passed |
+| Calendar desktop layout | Verified |
+| Calendar mobile layout (iPhone 16 emulation, 393 px) | Verified visually |
 
 Ten dependency vulnerabilities were initially identified during the npm security audit. The dependencies were updated using `npm audit fix`, and the production build was tested again successfully.
 
@@ -508,6 +551,12 @@ Verified functionality includes:
 - Confirming task deletion
 - Canceling task deletion
 - Displaying styled dropdown menus and input fields
+
+### Manual Academic Calendar Testing
+
+On December 3, 2026, three tasks were created with different due dates and priority levels. The calendar displayed the correct dates and colors. Month navigation, year transitions, date selection, empty-date messages, and the Today button were checked. Editing a task moved it to its updated date and changed its priority color. Deleting a task removed it from the calendar. The updated tasks remained correct after refreshing and logging in again.
+
+Mobile emulation revealed horizontal clipping. Responsive dashboard and calendar CSS was adjusted, and the calendar was visually checked again at a 393-pixel viewport. All seven columns and navigation controls fit in the viewport after the adjustment. Other mobile screen sizes have not been exhaustively tested.
 
 ### Manual AI Integration Testing
 
@@ -533,7 +582,10 @@ On December 1, 2026, the React dashboard generated a 150-minute schedule for thr
 
 - `frontend/` - React and TypeScript application
 - `frontend/src/App.tsx` - Main application interface
-- `frontend/src/App.css` - Dashboard styling
+- `frontend/src/App.css` - Dashboard and responsive styling
+- `frontend/src/AcademicCalendar.tsx` - Monthly academic calendar component
+- `frontend/src/AcademicCalendar.css` - Calendar styling
+- `frontend/src/AcademicCalendar.test.tsx` - Automated calendar component tests
 - `frontend/.dockerignore` - Docker build exclusions
 - `backend/app/` - FastAPI application, database models, authentication, and API routes
 - `backend/app/models.py` - Database models
@@ -551,7 +603,9 @@ On December 1, 2026, the React dashboard generated a 150-minute schedule for thr
 
 ## Current Limitations
 
-- The academic calendar is still under development.
+- The academic calendar displays task deadlines, not generated study sessions.
+- Mobile layout verification is limited to the tested viewport.
+- Frontend tests are currently run locally; frontend CI integration has not been verified.
 - Study sessions use a maximum duration of 30 minutes.
 - Dated study sessions are not yet strictly restricted to dates on or before task deadlines.
 - Availability periods cannot span midnight; separate periods are required.
