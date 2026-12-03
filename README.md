@@ -103,7 +103,7 @@ flowchart LR
 
 ## Project Status
 
-Milestones 5 and 6 — application implementation and local verification completed; final submission and pull request verification pending.
+Milestones 5 and 6 — application implementation and local verification completed; GitHub verification completed; final submission pending.
 
 The application currently allows students to register, log in, create, view, edit, and delete academic tasks, track deadlines in a monthly academic calendar, and generate personalized study schedules.
 
@@ -502,7 +502,7 @@ December 3, 2026
 
 One nonblocking warning was reported in the latest run. Earlier runs reported a Starlette TestClient/httpx deprecation warning.
 
-All checks should pass before merging changes. The backend workflow runs automated tests on GitHub. A separate frontend workflow has been added to run npm ci, tests, linting, and the production build using Node.js 24 on pushes and pull requests targeting main. Its first GitHub run is pending.
+All checks should pass before merging changes. The backend workflow runs automated tests on GitHub. A separate frontend workflow has been added to run npm ci, tests, linting, and the production build using Node.js 24 on pushes and pull requests targeting main. Both backend and frontend GitHub workflows passed successfully on December 3, 2026.
 
 ### Frontend Testing
 
@@ -617,7 +617,6 @@ On December 3, the rebuilt application retained existing tasks and saved plans. 
 
 - The academic calendar displays task deadlines, not generated study sessions.
 - Mobile layout verification is limited to the tested viewport.
-- Frontend CI is configured but its first GitHub run has not yet been verified.
 - Study sessions use a maximum duration of 30 minutes.
 - Deadline enforcement applies to dated availability periods; the legacy minutes-only request has no calendar dates. Round-robin allocation may leave some urgent workloads incomplete.
 - Availability periods cannot span midnight; separate periods are required.
