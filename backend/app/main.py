@@ -1,4 +1,5 @@
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -29,9 +30,16 @@ app.include_router(study_plans_router, prefix="/api")
 
 
 @app.get("/health")
-@app.get("/api/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/api/health")
+def production_health_check():
+    return {
+        "status": "ok",
+        "version": os.getenv("APP_VERSION", "local"),
+    }
 
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"

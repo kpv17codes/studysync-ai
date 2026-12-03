@@ -37,6 +37,11 @@ jobs:
               exit 0
             fi
           done
+          current=$(gh api "repos/${{ github.repository }}/commits/main" --jq '.sha')
+          if [ "$current" != "$SHA" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout tested commit
@@ -63,6 +68,8 @@ jobs:
         with:
           context: .
           push: true
+          build-args: |
+            APP_VERSION=${{ github.event.workflow_run.head_sha }}
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.event.workflow_run.head_sha }}
@@ -73,8 +80,47 @@ jobs:
           DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
           if [ -z "$DEPLOY_HOOK" ]; then
-            echo "Initial image published. Render setup pending."
-            exit 0
+            echo "Render deployment hook is missing."
+            exit 1
           fi
           curl --fail --silent --show-error \
-            --request POST "$DEPLOY_HOOK"
+            --request POST "$DEPLOY_HOOK" \
+            --output /dev/null
+
+      - name: Verify deployed version and run smoke tests
+        if: steps.checks.outputs.ready == 'true'
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+          EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$PRODUCTION_URL" ]; then
+            echo "Production URL is missing."
+            exit 1
+          fi
+
+          for attempt in $(seq 1 40); do
+            echo "Deployment verification attempt $attempt"
+
+            response=$(curl --fail --silent \
+              --max-time 30 \
+              "$PRODUCTION_URL/api/health" || true)
+
+            if echo "$response" | jq -e \
+              --arg version "$EXPECTED_VERSION" \
+              '.status == "ok" and .version == $version' \
+              > /dev/null 2>&1; then
+
+              curl --fail --silent --show-error \
+                --max-time 30 "$PRODUCTION_URL/" \
+                --output /dev/null
+
+              echo "Production smoke tests passed."
+              echo "Verified deployed commit: $EXPECTED_VERSION"
+              exit 0
+            fi
+
+            sleep 15
+          done
+
+          echo "Deployment verification timed out."
+          exit 1
