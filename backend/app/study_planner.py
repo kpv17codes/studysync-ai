@@ -119,6 +119,8 @@ def generate_with_groq(
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
+            "User-Agent": "StudySyncAI/1.0",
+            "Accept": "application/json",
         },
     )
 
