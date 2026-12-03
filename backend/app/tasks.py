@@ -1,7 +1,9 @@
+
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,7 +20,36 @@ class TaskCreate(BaseModel):
     due_date: str
     priority: Literal["Low", "Medium", "High"] = "Medium"
     difficulty: Literal["Easy", "Medium", "Hard"] = "Medium"
-    estimated_hours: float = Field(default=1.0, gt=0)
+    estimated_hours: float = Field(
+        default=1.0, gt=0, allow_inf_nan=False
+    )
+
+    @field_validator("title", "course")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value:
+            raise ValueError("This field cannot be empty.")
+
+        return value
+
+    @field_validator("due_date")
+    @classmethod
+    def validate_due_date(cls, value: str) -> str:
+        try:
+            parsed_date = date.fromisoformat(value)
+        except ValueError:
+            raise ValueError(
+                "Due date must be a valid date in YYYY-MM-DD format."
+            ) from None
+
+        if parsed_date.isoformat() != value:
+            raise ValueError(
+                "Due date must use YYYY-MM-DD format."
+            )
+
+        return value
 
 
 class Task(TaskCreate):

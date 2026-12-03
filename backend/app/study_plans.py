@@ -28,6 +28,7 @@ class StudyPlanRequest(BaseModel):
     available_minutes: int | None = Field(
         default=None, ge=15, le=720
     )
+
     availability_periods: list[AvailabilityPeriod] = Field(
         default_factory=list
     )
@@ -251,7 +252,14 @@ def create_study_plan(
         heading_added = False
 
         while period_remaining > 0:
-            if not any(workload.values()):
+            if not any(
+                workload[task.id] > 0
+                and (
+                    not period_date
+                    or period_date <= task.due_date
+                )
+                for task in ordered_tasks
+            ):
                 break
 
             task = ordered_tasks[
@@ -260,6 +268,9 @@ def create_study_plan(
             task_index += 1
 
             if workload[task.id] <= 0:
+                continue
+
+            if period_date and period_date > task.due_date:
                 continue
 
             minutes = min(

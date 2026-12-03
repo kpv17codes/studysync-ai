@@ -21,6 +21,8 @@ The application uses a student's academic tasks, deadlines, and available study 
 - Estimated study hours
 - Multiple dated study availability periods with start and end times
 - Availability validation and overlap prevention
+- Deadline-aware scheduling for dated availability periods
+- Strict task date and workload validation
 - Automatic study plan storage and account-specific plan history
 - AI-assisted task prioritization
 - Automatic study schedule generation
@@ -101,7 +103,7 @@ flowchart LR
 
 ## Project Status
 
-Milestones 5 and 6 - In Progress.
+Milestones 5 and 6 — application implementation and local verification completed; final submission and pull request verification pending.
 
 The application currently allows students to register, log in, create, view, edit, and delete academic tasks, track deadlines in a monthly academic calendar, and generate personalized study schedules.
 
@@ -166,12 +168,12 @@ The Llama 3.2 1B model was selected after testing the performance of larger mode
 1. Retrieve the authenticated user's academic tasks.
 2. Send task titles, courses, deadlines, priorities, difficulty levels, estimated study hours, and availability to the local AI model.
 3. Request task priorities using a structured JSON response.
-4. Validate that each task appears exactly once.
+4. Validate that generation completed successfully and that the response contains a JSON array of integer task identifiers, each appearing exactly once.
 5. Generate study sessions based on the available time.
 6. Save the generated schedule and its metadata in PostgreSQL.
 7. Display the completed schedule on the dashboard.
 
-Study sessions are generated in blocks of up to 30 minutes. The total scheduled time does not exceed the student's requested availability or estimated task workloads (rounded up to whole minutes). Unused time is reported when all estimated workloads are allocated.
+Study sessions are generated in blocks of up to 30 minutes. The total scheduled time does not exceed the student's requested availability or estimated task workloads (rounded up to whole minutes). Dated sessions are scheduled only on or before the corresponding task deadline. Unused time is reported when no eligible workload remains in the available periods. The scheduler uses round-robin allocation in ranked task order; it does not guarantee that every task will be completed before its deadline.
 
 ### Availability and Saved Plans
 
@@ -181,7 +183,7 @@ Each generated plan is saved with its owner, scheduling source, available minute
 
 ### Fallback Mechanism
 
-If Ollama is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule using deadline order, with priority, difficulty, and estimated study hours as tie-breakers. Both AI-assisted and fallback schedules use the same workload-limited session generator.
+If Ollama is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule using deadline order, with priority, difficulty, and estimated study hours as tie-breakers. Both AI-assisted and fallback schedules use the same workload-limited, deadline-aware session generator. The Ollama request uses an eight-second socket timeout; this is not a guaranteed end-to-end response time.
 
 The frontend identifies whether the schedule uses AI-generated priorities or fallback scheduling.
 
@@ -368,12 +370,12 @@ Task and study plan endpoints require a valid Bearer token.
 
 ### Task Validation
 
-- Task titles and course names must not be empty.
+- Task titles and course names are trimmed and must not be empty or whitespace-only.
 - Task titles and course names cannot exceed 255 characters.
-- A due date is required.
+- A due date is required and must be a valid calendar date in YYYY-MM-DD format.
 - Priority must be Low, Medium, or High.
 - Difficulty must be Easy, Medium, or Hard.
-- Estimated study hours must be greater than zero.
+- Estimated study hours must be finite and greater than zero.
 - Users must be authenticated to manage tasks.
 - Users can only manage tasks associated with their own accounts.
 
@@ -418,7 +420,7 @@ PostgreSQL data persists in a Docker volume.
 
 ## Testing
 
-As of December 3, 2026, the project has 97 passing automated tests: 85 backend tests and 12 frontend calendar tests.
+As of December 3, 2026, the project has 127 passing automated tests: 115 backend tests and 12 frontend calendar tests.
 
 From the `backend` directory, run:
 
@@ -426,7 +428,7 @@ From the `backend` directory, run:
 python -m pip install -r requirements.txt
 ```
 
-The backend currently has 85 automated tests covering:
+The backend currently has 115 automated tests covering:
 
 - API health checks
 - Input validation
@@ -455,6 +457,9 @@ The backend currently has 85 automated tests covering:
 - Task attribute use in scheduling
 - Automatic plan storage, retrieval, history ordering, and access control
 - Preservation of availability and generation metadata
+- Invalid calendar dates, leap-year dates, whitespace-only fields, and nonfinite study hours
+- Deadline enforcement before, on, and after due dates in AI and fallback modes
+- Malformed AI responses, incomplete generation, invalid task identifiers, connection failures, and timeouts
 
 The study planner endpoint tests use simulated AI responses so they can run locally and through GitHub Actions without requiring Ollama.
 
@@ -470,7 +475,7 @@ From the project root, run this command in PowerShell:
 
 This runs:
 
-- 85 automated tests using Pytest
+- 115 automated tests using Pytest
 - Code quality checks using Ruff
 - Type checking using Mypy
 
@@ -490,14 +495,14 @@ December 3, 2026
 
 | Check | Result |
 |-------|--------|
-| Pytest | 85 passed |
+| Pytest | 115 passed |
 | Ruff | All checks passed |
 | Mypy | No issues found in 9 source files |
-| Test execution time | 26.46 seconds |
+| Test execution time | 21.36 seconds |
 
 One nonblocking warning was reported in the latest run. Earlier runs reported a Starlette TestClient/httpx deprecation warning.
 
-All checks must pass before merging changes.
+All checks should pass before merging changes. The backend workflow runs automated tests on GitHub. A separate frontend workflow has been added to run npm ci, tests, linting, and the production build using Node.js 24 on pushes and pull requests targeting main. Its first GitHub run is pending.
 
 ### Frontend Testing
 
@@ -524,8 +529,8 @@ December 3, 2026
 | Check | Result |
 |-------|--------|
 | TypeScript compilation | Passed |
-| Vite production build | Passed |
-| Vitest | 12 passed |
+| Vite production build | Passed (432 ms) |
+| Vitest | 12 passed (7.03 seconds total) |
 | ESLint | Passed |
 | npm security audit | 0 reported vulnerabilities |
 | Task form styling | Verified |
@@ -570,13 +575,15 @@ Verified functionality includes:
 - Display of AI-generated schedules on the frontend
 - Identification of the scheduling source
 
-A direct structured-output test using two tasks completed in approximately 1.5 seconds on the development computer.
+On December 3, a direct structured-output test from the Docker backend returned [1, 2, 3] in 1.58 seconds. The live dashboard initially used fallback scheduling; AI-assisted generation succeeded after warming up and retrying the model. This direct timing does not measure full application latency.
 
 Performance may vary depending on hardware, model loading time, and the number of academic tasks.
 
 ### Manual Availability and Persistence Testing
 
 On December 1, 2026, the React dashboard generated a 150-minute schedule for three academic tasks across two dated availability periods. Both AI-assisted and fallback plans were generated and appeared in saved plan history. The tasks and saved plans remained available after restarting the Docker services and logging in again. The frontend production build passed, and all three Docker services started successfully.
+
+On December 3, the rebuilt application retained existing tasks and saved plans. A live fallback test supplied 180 minutes across December 5 and December 9, with task deadlines on December 6–8. The application scheduled 120 minutes on December 5, left 60 minutes unused, and saved the plan. No sessions appeared after the deadlines. AI-assisted generation also succeeded on retry.
 
 ## Project Structure
 
@@ -600,23 +607,28 @@ On December 1, 2026, the React dashboard generated a 150-minute schedule for thr
 - `compose.yaml` - Docker Compose configuration
 - `.env.example` - Environment variable template
 - `run-tests.ps1` - Backend testing and code quality checks
+- `.github/workflows/backend-tests.yml` - Backend continuous integration
+- `.github/workflows/frontend-tests.yml` - Frontend continuous integration
+- `backend/tests/test_deadline_scheduling.py` - Deadline regression tests
+- `backend/tests/test_study_planner.py` - AI response and failure tests
+- `backend/tests/test_task_validation_extended.py` - Extended task validation tests
 
 ## Current Limitations
 
 - The academic calendar displays task deadlines, not generated study sessions.
 - Mobile layout verification is limited to the tested viewport.
-- Frontend tests are currently run locally; frontend CI integration has not been verified.
+- Frontend CI is configured but its first GitHub run has not yet been verified.
 - Study sessions use a maximum duration of 30 minutes.
-- Dated study sessions are not yet strictly restricted to dates on or before task deadlines.
+- Deadline enforcement applies to dated availability periods; the legacy minutes-only request has no calendar dates. Round-robin allocation may leave some urgent workloads incomplete.
 - Availability periods cannot span midnight; separate periods are required.
 - Historical plans are not automatically updated when tasks change.
 - AI performance depends on local hardware and model availability.
 - Larger task lists require additional AI performance testing.
-- The AI response parser requires additional dedicated automated tests.
+- AI response validation is covered by dedicated automated tests, but live model output and latency can vary.
 - The end-to-end study plan response time requirement requires further verification.
-- Due dates are currently stored as strings without strict calendar-date validation.
+- Due dates are stored as strings and validated on task input. Legacy records with invalid dates or other invalid attributes may need correction.
 - Authentication tokens expire after 60 minutes.
 - Refreshing the frontend requires the user to log in again.
 - Tasks created before authentication was implemented are not automatically assigned to user accounts.
 - Existing databases require a manual schema update.
-- Additional academic planning features are still under development.
+- Separate course management and study progress tracking are future enhancements.
