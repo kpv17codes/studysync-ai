@@ -1,3 +1,4 @@
+import AcademicCalendar from './AcademicCalendar'
 import { useEffect, useState, useRef } from 'react'
 import './App.css'
 
@@ -652,7 +653,9 @@ function App() {
             ))}
           </ul>
         )}
-      </section>
+            </section>
+
+      <AcademicCalendar tasks={tasks} />
 
       <section id="study-planner">
         <h2>AI Study Planner</h2>
