@@ -123,13 +123,29 @@ successfully on Render.
 
 ## 8. User Acceptance Testing
 
-Three external users were invited to evaluate the deployed
-application.
+User acceptance testing was conducted with three participants outside the development team using the deployed StudySync AI application. Each participant was asked to complete seven steps and provide feedback on usability, functionality, study plan generation, and possible improvements.
 
-The evaluation includes registration, login, task management,
-AI study plan generation, and general usability.
+### 8.1 Results
 
-Individual feedback and results are pending.
+| Participant | Steps Completed | Ease of Use | Errors Encountered | Logical Study Plan | Rating |
+|---|---|---|---|---|---|
+| Participant 1 | 7/7 | Yes | None | Yes | 9/10 |
+| Participant 2 | 7/7 | Yes | None | Yes | 10/10 |
+| Participant 3 | 7/7 | Yes | None | Yes | 8/10 |
+
+All three participants successfully completed the seven assigned steps, resulting in a 100% task completion rate. No participants reported errors during testing. The average application rating was 9/10.
+
+### 8.2 Participant Feedback
+
+- Participant 1 suggested adding drag-and-drop functionality to reschedule study sessions directly on the calendar.
+- Participant 2 recommended adding checkboxes or a progress bar to track completed study sessions.
+- Participant 3 suggested adding password visibility and password confirmation during account registration.
+
+### 8.3 Improvements and Conclusions
+
+The results indicate that the application was easy to navigate and that the generated study plans were understandable and useful to the participants.
+
+No blocking functional issues were reported. The suggested enhancements have been identified as future improvements and have not been implemented in the current release.
 
 ## 9. Performance and Accessibility Testing
 
