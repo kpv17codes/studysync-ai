@@ -1,5 +1,13 @@
 # StudySync AI
 
+## Live Application
+
+**Public HTTPS URL:** https://studysync-ai-zac4.onrender.com
+
+**Repository:** https://github.com/kpv17codes/studysync-ai
+
+The application is hosted on free cloud services. The first request after inactivity may take longer due to a cold start.
+
 ## Overview
 
 StudySync AI is an AI-powered academic planning web application designed to help college students organize their courses, assignments, exams, deadlines, and study time in one centralized platform.
@@ -31,6 +39,8 @@ The application uses a student's academic tasks, deadlines, and available study 
 - Month navigation, today highlighting, and selected-date task details
 - Responsive dashboard and calendar interface
 - Task deletion confirmation
+- Public cloud deployment with persistent PostgreSQL storage
+- Hosted AI prioritization and automated production deployment
 
 ### Planned or In Development
 
@@ -66,7 +76,8 @@ The application uses a student's academic tasks, deadlines, and available study 
 ### Artificial Intelligence
 
 - Ollama
-- Llama 3.2 1B
+- Llama 3.2 1B (local)
+- Groq with GPT-OSS 20B (production)
 - Structured JSON responses
 - Rule-based fallback scheduling
 
@@ -82,6 +93,8 @@ The application uses a student's academic tasks, deadlines, and available study 
 - React Testing Library
 - jsdom
 - ESLint
+- Locust
+- Render, Neon, and GitHub Container Registry
 
 ## System Architecture
 
@@ -90,8 +103,13 @@ flowchart LR
     U[Student] --> F[React Frontend]
     F -->|REST API and JWT| B[FastAPI Backend]
     B --> D[(PostgreSQL Database)]
-    B --> AI[Ollama - Llama 3.2 1B]
+    B --> P{AI Provider}
+    P -->|Local| AI[Ollama - Llama 3.2 1B]
+    P -->|Production| G[Groq - GPT-OSS 20B]
     AI -->|Task Priorities| B
+    G -->|Task Priorities| B
+    B --> R[Fallback Ranking if AI fails]
+    R --> S
     B --> S[Study Schedule Generator]
     S --> B
 ```
@@ -101,9 +119,11 @@ flowchart LR
 - Kiamely Pereyra
 - Massiel Montero
 
+COMP 425 – Software Engineering, Southwest Minnesota State University, Fall 2026. Instructor: Dr. Mohammad Shahab.
+
 ## Project Status
 
-Milestones 5 and 6 — application implementation and local verification completed; GitHub verification completed; final submission pending.
+Milestones 5 and 6 — application implemented and publicly deployed; local and production verification completed for the tested workflows. Presented at the Undergraduate Research Conference on December 2, 2026. Final testing evidence, documentation and submission review remain in progress.
 
 The application currently allows students to register, log in, create, view, edit, and delete academic tasks, track deadlines in a monthly academic calendar, and generate personalized study schedules.
 
@@ -113,7 +133,7 @@ Authentication uses JWT tokens and secure password hashing. Each user can only a
 
 Tasks, user accounts, and generated study plans are stored in PostgreSQL through a FastAPI backend and displayed in the React frontend.
 
-The AI study planner uses Ollama to prioritize academic tasks. The backend validates the AI response and calculates study sessions based on the student's available time.
+The AI study planner uses Ollama locally and Groq in production to prioritize academic tasks. The backend validates the AI response and calculates study sessions based on the student's available time.
 
 ## Task Management
 
@@ -159,16 +179,16 @@ The calendar displays task deadlines, not generated study sessions. Responsive s
 
 ## AI Study Planner
 
-The original project design proposed using the OpenAI API. During implementation, the team switched to Ollama to support local AI processing without paid API access.
+The original project design proposed using the OpenAI API. During implementation, the team switched to Ollama to support local AI processing without paid API access. Groq was subsequently integrated for hosted AI inference using `openai/gpt-oss-20b`, allowing the public application to generate AI-assisted plans without a local Ollama server.
 
 The Llama 3.2 1B model was selected after testing the performance of larger models on local hardware.
 
 ### Planning Process
 
 1. Retrieve the authenticated user's academic tasks.
-2. Send task titles, courses, deadlines, priorities, difficulty levels, estimated study hours, and availability to the local AI model.
+2. Send task titles, courses, deadlines, priorities, difficulty levels, estimated study hours, and availability to the configured AI provider.
 3. Request task priorities using a structured JSON response.
-4. Validate that generation completed successfully and that the response contains a JSON array of integer task identifiers, each appearing exactly once.
+4. Validate that generation completed successfully and that the response contains a ranking of integer task identifiers, each appearing exactly once. Ollama returns an array; Groq returns an object containing an `order` array.
 5. Generate study sessions based on the available time.
 6. Save the generated schedule and its metadata in PostgreSQL.
 7. Display the completed schedule on the dashboard.
@@ -183,11 +203,15 @@ Each generated plan is saved with its owner, scheduling source, available minute
 
 ### Fallback Mechanism
 
-If Ollama is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule using deadline order, with priority, difficulty, and estimated study hours as tie-breakers. Both AI-assisted and fallback schedules use the same workload-limited, deadline-aware session generator. The Ollama request uses an eight-second socket timeout; this is not a guaranteed end-to-end response time.
+If the configured AI provider is unavailable, encounters a request timeout, or returns an invalid response detected by the backend, the application generates a schedule using deadline order, with priority, difficulty, and estimated study hours as tie-breakers. Both AI-assisted and fallback schedules use the same workload-limited, deadline-aware session generator. Both AI providers use an eight-second socket timeout; this is not a guaranteed end-to-end response time.
 
 The frontend identifies whether the schedule uses AI-generated priorities or fallback scheduling.
 
 Existing academic tasks are not modified or deleted during plan generation.
+
+### AI Privacy and Responsible Use
+
+Hosted inference sends task titles, courses, deadlines, priorities, difficulty, estimated hours and availability to Groq. Passwords and authentication tokens are not included in the AI prompt. Users should avoid entering sensitive information in task descriptions. AI rankings can be imperfect or reflect model biases; students should review the resulting schedules. Deterministic validation and scheduling rules constrain model output but do not guarantee optimal prioritization.
 
 ## Running the Application with Docker
 
@@ -199,6 +223,8 @@ Existing academic tasks are not modified or deleted during plan generation.
 - Ollama for AI functionality
 
 ### AI Setup
+
+For local development, use `AI_PROVIDER=ollama` if configuring the provider explicitly. Ollama is optional when using fallback scheduling. Use local database credentials, not production credentials, for local testing.
 
 Install Ollama from:
 
@@ -339,7 +365,7 @@ This reduces unnecessary file transfers during Docker builds and prevents local 
 | GET | /study-plans/{plan_id} | Retrieve an individual saved plan owned by the user |
 | GET | /health | Check backend availability |
 
-Task and study plan endpoints require a valid Bearer token.
+Task and study plan endpoints require a valid Bearer token. Production routes also support the `/api` prefix. `GET /api/health` returns application health and the deployed version.
 
 ### Task Request Example
 
@@ -420,7 +446,7 @@ PostgreSQL data persists in a Docker volume.
 
 ## Testing
 
-As of December 3, 2026, the project has 127 passing automated tests: 115 backend tests and 12 frontend calendar tests.
+The verified December 3, 2026 baseline contains 140 passing automated tests: 128 backend tests and 12 frontend calendar tests. Additional final testing results will be incorporated after verification.
 
 From the `backend` directory, run:
 
@@ -428,7 +454,7 @@ From the `backend` directory, run:
 python -m pip install -r requirements.txt
 ```
 
-The backend currently has 115 automated tests covering:
+The backend currently has 128 automated tests covering:
 
 - API health checks
 - Input validation
@@ -460,8 +486,9 @@ The backend currently has 115 automated tests covering:
 - Invalid calendar dates, leap-year dates, whitespace-only fields, and nonfinite study hours
 - Deadline enforcement before, on, and after due dates in AI and fallback modes
 - Malformed AI responses, incomplete generation, invalid task identifiers, connection failures, and timeouts
+- Groq structured responses, invalid rankings, missing API keys, request failures and timeout handling
 
-The study planner endpoint tests use simulated AI responses so they can run locally and through GitHub Actions without requiring Ollama.
+The study planner endpoint tests use simulated AI responses so they can run locally and through GitHub Actions without requiring Ollama or Groq.
 
 Manual testing results for Milestone 4 are documented in `docs/milestone-4/manual-tests.md`.
 
@@ -475,7 +502,7 @@ From the project root, run this command in PowerShell:
 
 This runs:
 
-- 115 automated tests using Pytest
+- 128 automated tests using Pytest
 - Code quality checks using Ruff
 - Type checking using Mypy
 
@@ -495,10 +522,10 @@ December 3, 2026
 
 | Check | Result |
 |-------|--------|
-| Pytest | 115 passed |
+| Pytest | 128 passed |
 | Ruff | All checks passed |
 | Mypy | No issues found in 9 source files |
-| Test execution time | 21.36 seconds |
+| Test execution time | 21.18 seconds |
 
 One nonblocking warning was reported in the latest run. Earlier runs reported a Starlette TestClient/httpx deprecation warning.
 
@@ -585,6 +612,61 @@ On December 1, 2026, the React dashboard generated a 150-minute schedule for thr
 
 On December 3, the rebuilt application retained existing tasks and saved plans. A live fallback test supplied 180 minutes across December 5 and December 9, with task deadlines on December 6–8. The application scheduled 120 minutes on December 5, left 60 minutes unused, and saved the plan. No sessions appeared after the deadlines. AI-assisted generation also succeeded on retry.
 
+### Hosted AI Verification
+
+On December 3, the deployed application successfully generated an AI-assisted plan using Groq after a request-header compatibility issue was corrected. The backend validates the returned ranking and falls back safely when the provider fails. The public application was also accessed successfully using mobile cellular data, and cloud database persistence was verified.
+
+### Performance Testing
+
+Locust was run against the local Docker application with five simulated users for 60 seconds.
+
+| Metric | Result |
+|---|---|
+| Completed requests | 132 |
+| Failed requests | 0 |
+| Overall average response time | 495 ms |
+| Study plan requests | 22 |
+| Average study plan response time | 2.69 seconds |
+| Study plan P95 | Approximately 7.80 seconds |
+| Maximum study plan response time | 8.19 seconds |
+| Throughput | 2.20 requests/second |
+
+All completed study plan requests met the 10-second threshold under this workload. The test accepted both AI-assisted and fallback responses and does not establish production latency or performance at larger scale. A CSV writer error occurred during Locust shutdown; the final statistics were checked against terminal output.
+
+See [Performance Testing](performance/README.md) for the test script, reproduction instructions and results.
+
+## Cloud Deployment
+
+The production Docker image packages the compiled React frontend and FastAPI backend together. Render hosts the application, Neon provides persistent PostgreSQL storage, and Groq provides hosted AI inference. GitHub Container Registry stores the production image.
+
+```mermaid
+flowchart TD
+    U[Student Browser] -->|HTTPS| R[Render Application]
+    R --> N[(Neon PostgreSQL)]
+    R --> G[Groq AI]
+    GH[GitHub Repository] --> CI[GitHub Actions]
+    CI --> C[GitHub Container Registry]
+    C --> R
+```
+
+Production configuration uses Render environment variables and GitHub Secrets. Configuration names and deployment instructions are documented in [Deployment Guide](docs/deployment.md). No credential values are included here.
+
+### Continuous Integration and Deployment
+
+Backend CI runs Ruff, Mypy and Pytest. Frontend CI runs dependency installation, Vitest, ESLint and the production build. The deployment workflow checks that both CI workflows succeeded for the same current main commit, builds and publishes the production Docker image with a commit-specific tag and latest tag, triggers Render deployment, verifies the deployed version through `/api/health`, and checks the frontend response.
+
+```mermaid
+flowchart TD
+    PR[Pull Request] --> CI[Backend and Frontend Checks]
+    CI --> Review[Teammate Review and Merge]
+    Review --> Main[Main Branch Checks]
+    Main --> Image[Build and Publish Docker Image]
+    Image --> Deploy[Trigger Render Deployment]
+    Deploy --> Smoke[Verify Commit and Smoke Tests]
+```
+
+Successful automated deployment and production smoke tests were verified during development. Rollback instructions are documented but have not been tested.
+
 ## Project Structure
 
 - `frontend/` - React and TypeScript application
@@ -599,7 +681,7 @@ On December 3, the rebuilt application retained existing tasks and saved plans. 
 - `backend/app/tasks.py` - Task management endpoints
 - `backend/app/auth.py` - Authentication endpoints
 - `backend/app/security.py` - Password hashing and JWT handling
-- `backend/app/study_planner.py` - Ollama integration and AI response validation
+- `backend/app/study_planner.py` - Ollama and Groq integration and AI response validation
 - `backend/app/study_plans.py` - Study schedule generation and saved plan endpoints
 - `backend/app/availability.py` - Availability period validation
 - `backend/tests/` - Automated backend tests
@@ -613,6 +695,26 @@ On December 3, the rebuilt application retained existing tasks and saved plans. 
 - `backend/tests/test_study_planner.py` - AI response and failure tests
 - `backend/tests/test_task_validation_extended.py` - Extended task validation tests
 
+- `Dockerfile` - Combined production application image
+- `.github/workflows/deployment.yml` - Production deployment and smoke testing
+- `performance/` - Locust script and performance results
+- `backend/tests/test_groq.py` - Hosted AI response and failure tests
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [Milestone 1](docs/milestone-1/README.md) | Initial project documentation |
+| [Requirements Specification](docs/milestone-2/requirements-specification.md) | Original functional and nonfunctional requirements |
+| [System Design](docs/milestone-3/system-design.md) | System architecture |
+| [Design Report](docs/milestone-3/final-design-report.md) | Detailed design documentation |
+| [Milestone 4 Architecture](docs/milestone-4/architecture.md) | Implementation architecture |
+| [Manual Tests](docs/milestone-4/manual-tests.md) | Earlier manual testing evidence |
+| [Deployment Guide](docs/deployment.md) | Cloud setup, CI/CD, environment variables and rollback |
+| [Performance Testing](performance/README.md) | Load test instructions and results |
+
+Final requirements, design, AI feature, testing and user guide documents will be linked after they are added and verified. Final coverage, security scanning, AI evaluation, end-to-end testing, database integration evidence, traceability and external-user acceptance results remain pending verification.
+
 ## Current Limitations
 
 - The academic calendar displays task deadlines, not generated study sessions.
@@ -621,10 +723,11 @@ On December 3, the rebuilt application retained existing tasks and saved plans. 
 - Deadline enforcement applies to dated availability periods; the legacy minutes-only request has no calendar dates. Round-robin allocation may leave some urgent workloads incomplete.
 - Availability periods cannot span midnight; separate periods are required.
 - Historical plans are not automatically updated when tasks change.
-- AI performance depends on local hardware and model availability.
+- Local AI performance depends on hardware and model availability; hosted AI depends on provider availability and network latency.
+- Free cloud services have usage limits and may introduce cold-start delays.
 - Larger task lists require additional AI performance testing.
 - AI response validation is covered by dedicated automated tests, but live model output and latency can vary.
-- The end-to-end study plan response time requirement requires further verification.
+- The 10-second study plan response threshold was met in the documented local load test; production performance and heavier workloads require further verification.
 - Due dates are stored as strings and validated on task input. Legacy records with invalid dates or other invalid attributes may need correction.
 - Authentication tokens expire after 60 minutes.
 - Refreshing the frontend requires the user to log in again.
